@@ -5,7 +5,7 @@
 
 void ActSharkPlayerDeathTrigger::OnFireEventServerSide(Entity* self, Entity* sender, std::string args, int32_t param1,
 	int32_t param2, int32_t param3) {
-	if (args == "achieve") {
+	if (args == "achieve-old-anim" || args == "achieve") {
 		auto missionComponent = sender->GetComponent<MissionComponent>();
 		if (!missionComponent) return;
 
@@ -15,7 +15,12 @@ void ActSharkPlayerDeathTrigger::OnFireEventServerSide(Entity* self, Entity* sen
 		missionComponent->Progress(eMissionTaskType::SCRIPT, 8419);
 
 		if (sender->GetCharacter()) {
-			sender->Smash(self->GetObjectID(), eKillType::VIOLENT, u"big-shark-death");
+			if (args == "achieve-old-anim") {
+				sender->Smash(self->GetObjectID(), eKillType::VIOLENT, u"shark-death");
+			}
+			else {
+				sender->Smash(self->GetObjectID(), eKillType::VIOLENT, u"big-shark-death");
+			}
 		}
 	}
 }
