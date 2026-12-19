@@ -1,3 +1,4 @@
+#include "Entity.h"
 #include <gtest/gtest.h>
 
 #include "BaseCombatAIComponent.h"

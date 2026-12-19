@@ -1849,7 +1849,9 @@ GameMessages::SetCurrency CharacterComponent::MakeSetCurrency(const LWOOBJID pla
 
 void CharacterComponent::AddCoins(const int64_t coins, const eLootSourceType coinSource, const CoinSource& source) {
 	int64_t sum{};
-	if (__builtin_add_overflow(m_Coins, coins, &sum)) sum = coins > 0 ? std::numeric_limits<int64_t>::max() : 0;
+	if (coins > 0 && m_Coins > std::numeric_limits<int64_t>::max() - coins) sum = std::numeric_limits<int64_t>::max();
+	else if (coins < 0 && m_Coins < std::numeric_limits<int64_t>::min() - coins) sum = 0;
+	else sum = m_Coins + coins;
 	SetCoins(sum, coinSource, source);
 }
 

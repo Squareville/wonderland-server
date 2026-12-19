@@ -17,7 +17,7 @@
  * World hot reload (docs/WorldHotReload.md).
  */
 namespace WorldFiles {
-	constexpr uint16_t MAX_PATH = 1024;
+	constexpr uint16_t MAX_PATH_BYTES = 1024;
 	constexpr uint16_t MAX_FILES = 2048;
 	constexpr uint16_t MAX_BY = 64;
 	constexpr uint16_t MAX_MESSAGE = 256;
@@ -27,7 +27,7 @@ namespace WorldFiles {
 		stream.Write<uint8_t>(file.packed ? 1 : 0);
 		stream.Write(file.size);
 		stream.Write(file.hash);
-		InstanceMigration::WriteText(stream, file.path, MAX_PATH);
+		InstanceMigration::WriteText(stream, file.path, MAX_PATH_BYTES);
 	}
 
 	inline bool ReadFile(RakNet::BitStream& stream, ZoneFileLog::Entry& file) {
@@ -36,7 +36,7 @@ namespace WorldFiles {
 		if (kind > static_cast<uint8_t>(ZoneFileLog::eKind::OTHER)) return false;
 		file.kind = static_cast<ZoneFileLog::eKind>(kind);
 		file.packed = packed != 0;
-		return InstanceMigration::ReadText(stream, file.path, MAX_PATH) && !file.path.empty();
+		return InstanceMigration::ReadText(stream, file.path, MAX_PATH_BYTES) && !file.path.empty();
 	}
 }
 

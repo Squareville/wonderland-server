@@ -158,7 +158,12 @@ namespace {
 	}
 
 	std::optional<std::string> ReadAsset(const std::string& name, bool clientOnly = false) {
-		auto stream = clientOnly ? Game::assetManager->GetClientFile(name) : Game::assetManager->GetFile(name);
+		if (clientOnly) {
+			auto stream = Game::assetManager->GetClientFile(name);
+			if (!stream) return std::nullopt;
+			return std::string(stream.Bytes());
+		}
+		auto stream = Game::assetManager->GetFile(name);
 		if (!stream) return std::nullopt;
 		return std::string(stream.Bytes());
 	}

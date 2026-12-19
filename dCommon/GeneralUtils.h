@@ -263,6 +263,9 @@ namespace GeneralUtils {
 	namespace details {
 		template <std::floating_point T>
 		[[nodiscard]] T _parse(const std::string_view str, size_t& parseNum);
+		template<> float _parse<float>(std::string_view, size_t&);
+		template<> double _parse<double>(std::string_view, size_t&);
+		template<> long double _parse<long double>(std::string_view, size_t&);
 	}
 
 	/**

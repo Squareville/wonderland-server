@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "Process.h"
+#include "DluProcess.h"
 
 #ifdef __linux__
 #include <string>

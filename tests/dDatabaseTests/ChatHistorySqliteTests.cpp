@@ -9,7 +9,6 @@
 #include <cstdlib>
 #include <filesystem>
 #include <map>
-#include <unistd.h>
 
 #include "Database.h"
 #include "dConfig.h"

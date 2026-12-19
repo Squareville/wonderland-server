@@ -1134,7 +1134,7 @@ TEST_F(ParitySeeded, Economy) {
 		return json{
 			db.InsertEconomyFlag({ day, IDashboardAdmin::eFlagKind::COIN_INCOME, CHAR_ALICE, 0, 0, 1000, 100, "10x the usual" }),
 			db.InsertEconomyFlag({ day, IDashboardAdmin::eFlagKind::COIN_INCOME, CHAR_ALICE, 0, 0, 1000, 100, "again" }),
-			db.InsertEconomyFlag({ 0, IDashboardAdmin::eFlagKind::DUPLICATE, CHAR_BOB, 6086, 1152921510000700001LL, 2, 1, "" }),
+			db.InsertEconomyFlag({ 0, IDashboardAdmin::eFlagKind::DUPLICATE_ITEM, CHAR_BOB, 6086, 1152921510000700001LL, 2, 1, "" }),
 		};
 	});
 	Both("GetOpenEconomyFlagCount", [](GameDatabase& db) { return db.GetOpenEconomyFlagCount(); });

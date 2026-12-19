@@ -260,7 +260,7 @@ void InstanceManager::ReadyInstance(const InstancePtr& instance) {
 	for (const auto& request : pending) {
 		const auto& zoneId = instance->GetZoneID();
 
-		LOG("Responding to pending request %llu -> %i (%i)", request, zoneId.GetMapID(), zoneId.GetCloneID());
+		LOG("Responding to pending request %llu -> %i (%i)", static_cast<unsigned long long>(request.id), zoneId.GetMapID(), zoneId.GetCloneID());
 
 		MasterPackets::SendTo(request.sysAddr, MasterPackets::RequestZoneTransferResponse(request.id, request.mythranShift, instance->GetZoneID(), instance->GetIP(), instance->GetPort(), request.stamps));
 	}

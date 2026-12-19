@@ -55,7 +55,7 @@ public:
 	enum class eFlagKind : uint8_t {
 		COIN_INCOME = 1,   // a character earned far more coins in a day than players usually do
 		ITEM_SPIKE = 2,    // far more of an item was created in a day than usual
-		DUPLICATE = 3,     // an object id exists in more than one place (day 0, so each item is flagged once)
+		DUPLICATE_ITEM = 3,     // an object id exists in more than one place (day 0, so each item is flagged once)
 		// different items share an object id and the login migration will not separate them: the characters holding
 		// them already migrated, or a copy is in mail (day 0)
 		ID_COLLISION = 4,

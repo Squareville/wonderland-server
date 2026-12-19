@@ -30,7 +30,7 @@ namespace {
 
 	void SetWritten(const fs::path& path, int64_t time) {
 		const auto sys = std::chrono::system_clock::time_point(std::chrono::seconds(time));
-		fs::last_write_time(path, std::chrono::clock_cast<fs::file_time_type::clock>(sys));
+		fs::last_write_time(path, fs::file_time_type::clock::from_sys(sys));
 	}
 
 	// The entries of a zip file, inflated

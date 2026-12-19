@@ -4,7 +4,7 @@
 #include <fstream>
 
 #include "GeneralUtils.h"
-#include "Process.h"
+#include "DluProcess.h"
 #include "SpareBackoff.h"
 #include "../TestTempDir.h"
 

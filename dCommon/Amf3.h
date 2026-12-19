@@ -122,6 +122,11 @@ class AMFArrayValue : public AMFBaseValue {
 	using AMFDense = std::vector<std::unique_ptr<AMFBaseValue>>;
 
 public:
+	AMFArrayValue() = default;
+	AMFArrayValue(const AMFArrayValue&) = delete;
+	AMFArrayValue& operator=(const AMFArrayValue&) = delete;
+	AMFArrayValue(AMFArrayValue&&) noexcept = default;
+	AMFArrayValue& operator=(AMFArrayValue&&) noexcept = default;
 	[[nodiscard]] constexpr eAmf GetValueType() const noexcept override { return eAmf::Array; }
 
 	/**

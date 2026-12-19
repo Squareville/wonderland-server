@@ -22,7 +22,7 @@
 #include "Alerts.h"
 #include "DashboardAuthService.h"
 #include "BinaryPathFinder.h"
-#include "Process.h"
+#include "DluProcess.h"
 #include "Database.h"
 #include "Game.h"
 #include "Logger.h"
@@ -269,7 +269,7 @@ void RegisterBackupRoutes() {
 				std::error_code ec;
 				const auto written = fs::last_write_time(entry.path(), ec);
 				const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(
-					std::chrono::clock_cast<std::chrono::system_clock>(written).time_since_epoch()).count();
+					std::filesystem::file_time_type::clock::to_sys(written).time_since_epoch()).count();
 				const auto name = entry.path().filename().string();
 				nlohmann::json file = { {"name", name}, {"size", entry.file_size(ec)}, {"time", seconds},
 					{"checking", Background::IsRunning("backup_verify:" + name)} };

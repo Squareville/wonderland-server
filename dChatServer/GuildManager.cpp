@@ -65,7 +65,11 @@ std::string GuildManager::ShownName(const IGuilds::Guild& guild) {
 std::string GuildManager::FormatDate(const int64_t time) {
 	const auto seconds = static_cast<std::time_t>(time);
 	std::tm tm{};
+#ifdef _WIN32
+	gmtime_s(&tm, &seconds);
+#else
 	gmtime_r(&seconds, &tm);
+#endif
 	char buffer[16];
 	std::strftime(buffer, sizeof(buffer), "%m/%d/%Y", &tm);
 	return buffer;

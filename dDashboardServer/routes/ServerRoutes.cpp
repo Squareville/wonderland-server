@@ -333,7 +333,7 @@ void RegisterServerRoutes() {
 				for (const auto& entry : fs::directory_iterator(folder, ec)) {
 					if (!entry.is_regular_file(ec) || !PlainFileName(entry.path().filename().string())) continue;
 					const auto written = std::chrono::duration_cast<std::chrono::seconds>(
-						std::chrono::clock_cast<std::chrono::system_clock>(fs::last_write_time(entry.path(), ec)).time_since_epoch()).count();
+						std::filesystem::file_time_type::clock::to_sys(fs::last_write_time(entry.path(), ec)).time_since_epoch()).count();
 					files.push_back({ {"name", entry.path().filename().string()}, {"size", entry.file_size(ec)}, {"time", written} });
 				}
 			}

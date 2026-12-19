@@ -3,6 +3,10 @@
 #include <cstdlib>
 #include <string>
 
+const std::vector<CDSmashableChain>& CDSmashableChainTable::GetChains() const {
+	return GetEntries();
+}
+
 std::vector<LOT> CDSmashableChain::ParseTargets(const std::string_view targetGroup) {
 	std::vector<LOT> targets;
 	size_t start = 0;

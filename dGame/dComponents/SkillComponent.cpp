@@ -117,7 +117,7 @@ void SkillComponent::WriteSaveData(tinyxml2::XMLDocument& doc) {
 	// Live: <skil/> with nothing running, else e.g. <skil sc="17:15.6958;"/>
 	std::ostringstream cooldowns;
 	for (const auto& [group, left] : m_CooldownGroups) cooldowns << group << ':' << left << ';';
-	if (cooldowns.view().empty()) skil->DeleteAttribute("sc");
+	if (cooldowns.str().empty()) skil->DeleteAttribute("sc");
 	else skil->SetAttribute("sc", cooldowns.str().c_str());
 }
 

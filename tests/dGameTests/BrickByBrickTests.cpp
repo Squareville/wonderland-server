@@ -1,3 +1,4 @@
+#include "Entity.h"
 #include "BrickByBrick.h"
 #include "BBBComponent.h"
 #include "BbbAutosaveItems.h"

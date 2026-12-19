@@ -27,6 +27,11 @@ target_include_directories(dDatabaseSqliteTests PRIVATE
 )
 
 # dCommon uses raknet without linking it: link them as a group so the order of the static libraries does not matter
-target_link_libraries(dDatabaseSqliteTests glm::glm "dNet" "magic_enum" "$<LINK_GROUP:RESCAN,dDatabase,dDatabaseGame,dDatabaseCDClient,dCommon,raknet>" MariaDB::ConnCpp sqlite3 GTest::gtest_main ${CMAKE_DL_LIBS})
+set(sqlite_test_libraries dDatabase dDatabaseGame dDatabaseCDClient dCommon raknet)
+if(CMAKE_CXX_LINK_GROUP_USING_RESCAN_SUPPORTED OR CMAKE_LINK_GROUP_USING_RESCAN_SUPPORTED)
+	list(JOIN sqlite_test_libraries "," sqlite_test_group)
+	set(sqlite_test_libraries "$<LINK_GROUP:RESCAN,${sqlite_test_group}>")
+endif()
+target_link_libraries(dDatabaseSqliteTests glm::glm dNet magic_enum ${sqlite_test_libraries} MariaDB::ConnCpp sqlite3 GTest::gtest_main ${CMAKE_DL_LIBS})
 
 gtest_discover_tests(dDatabaseSqliteTests)

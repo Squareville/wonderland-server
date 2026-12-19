@@ -8,7 +8,6 @@
 #include <memory>
 #include <string>
 
-#include <unistd.h>
 
 #include "GameDependencies.h"
 #include "ItemSetPassiveAbility.h"

@@ -3,7 +3,7 @@
 #include "dConfig.h"
 #include "Game.h"
 #include "BinaryPathFinder.h"
-#include "Process.h"
+#include "DluProcess.h"
 
 #ifdef _WIN32
 #include <windows.h>

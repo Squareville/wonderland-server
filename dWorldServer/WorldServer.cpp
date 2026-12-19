@@ -383,7 +383,8 @@ int main(int argc, char** argv) {
 	//Connect to the chat server:
 	uint32_t chatPort = GeneralUtils::TryParse<uint32_t>(Game::config->GetValue("chat_server_port")).value_or(1501);
 
-	auto chatSock = SocketDescriptor(static_cast<uint16_t>(ourPort + 2), NULL);
+	const auto chatBind = Game::config->GetValue("bind_ip");
+	auto chatSock = SocketDescriptor(static_cast<uint16_t>(ourPort + 2), chatBind.empty() ? nullptr : chatBind.c_str());
 	Game::chatServer = RakNetworkFactory::GetRakPeerInterface();
 	Game::chatServer->Startup(1, 30, &chatSock, 1);
 	Game::chatServer->Connect(masterIP.c_str(), chatPort, masterPassword.c_str(), masterPassword.size());

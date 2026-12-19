@@ -115,7 +115,7 @@ namespace {
 			}
 			const auto owner = GeneralUtils::TryParse<LWOOBJID>(copies[0].value("character_id", "")).value_or(0);
 			// Day 0: a duplicated item is flagged once, not again every night
-			added += Database::Get()->InsertEconomyFlag({ 0, IDashboardAdmin::eFlagKind::DUPLICATE, owner, duplicate.value("lot", 0), itemId,
+			added += Database::Get()->InsertEconomyFlag({ 0, IDashboardAdmin::eFlagKind::DUPLICATE_ITEM, owner, duplicate.value("lot", 0), itemId,
 				static_cast<int64_t>(copies.size()), 1, details }) ? 1 : 0;
 		}
 		return added;
@@ -160,7 +160,7 @@ namespace {
 		const auto flags = Database::Get()->GetEconomyFlagsTable(0, 50000, static_cast<int32_t>(IDashboardAdmin::eFlagStatus::OPEN))["data"];
 		for (const auto& flag : flags) {
 			const auto note = collisions.find(flag.value("item_id", ""));
-			if (flag.value("kind", 0) != static_cast<int>(IDashboardAdmin::eFlagKind::DUPLICATE) || note == collisions.end()) continue;
+			if (flag.value("kind", 0) != static_cast<int>(IDashboardAdmin::eFlagKind::DUPLICATE_ITEM) || note == collisions.end()) continue;
 			const auto id = flag["id"].get<uint64_t>();
 			Database::Get()->ReviewEconomyFlag(id, IDashboardAdmin::eFlagStatus::DISMISSED, 0, note->second);
 			Audit(SystemContext(), "review_economy_flag", "Flag " + std::to_string(id) + " marked dismissed: object ID " + flag.value("item_id", "") +

@@ -201,7 +201,7 @@ namespace ZonePublish {
 		const auto target = std::filesystem::weakly_canonical(base / relative, code);
 		if (code) return std::nullopt;
 		const auto inside = target.lexically_relative(base);
-		if (inside.empty() || inside.native().starts_with("..") || inside.is_absolute()) return std::nullopt;
+		if (inside.empty() || *inside.begin() == ".." || inside.is_absolute()) return std::nullopt;
 		return target;
 	}
 

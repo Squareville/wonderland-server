@@ -43,5 +43,5 @@ struct CDSmashableChain {
 class CDSmashableChainTable : public CDTable<CDSmashableChainTable, std::vector<CDSmashableChain>> {
 public:
 	void LoadValuesFromDatabase();
-	const std::vector<CDSmashableChain>& GetChains() const { return GetEntries(); }
+	const std::vector<CDSmashableChain>& GetChains() const;
 };

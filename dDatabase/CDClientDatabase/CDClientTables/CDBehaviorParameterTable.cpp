@@ -29,7 +29,7 @@ void CDBehaviorParameterTable::LoadValuesFromDatabase() {
 			parameter = m_ParameterIDs.emplace(name, static_cast<uint16_t>(m_ParameterNames.size())).first;
 			m_ParameterNames.push_back(std::move(name));
 		}
-		entries.push_back({ behaviorID, parameter->second, tableData.getFloatField("value", -1.0f) });
+		entries.push_back({ behaviorID, parameter->second, static_cast<float>(tableData.getFloatField("value", -1.0f)) });
 		tableData.nextRow();
 	}
 	tableData.finalize();
