@@ -894,7 +894,9 @@ void HandlePacket(Packet* packet) {
 			uint16_t respondingInstanceID;
 
 			inStream.Read(objectID);
-			if (inStream.ReadBit()) inStream.Read(zoneID);
+			bool hasZoneID = false;
+			inStream.Read(hasZoneID);
+			if (hasZoneID) inStream.Read(zoneID);
 			inStream.Read(respondingZoneID);
 			inStream.Read(respondingInstanceID);
 
