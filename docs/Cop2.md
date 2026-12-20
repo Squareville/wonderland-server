@@ -140,6 +140,21 @@ were skipped. The original Windows baseline required portability changes.
   notes](Cop2-cache-investigation.md). The active path prioritizes first-visit collision
   and can redownload the same optimized NIF. A different local NIF is expected after
   local generation.
-* Owner editing, browser UI, MySQL runtime, deployment under sustained
+* On 19 December 2026 the owner built and saved four models on Block Yard with the
+  restored delivery path. Each save produced a placed LOT 14 linked to its own source.
+  COP2 completed all four on the first attempt. The world logged four live switches and
+  the client received four NIF responses (HTTP 200). All four cached NIFs matched the
+  served meshes and had local collision files. Each served NIF and DDS matched its
+  recorded checksum and size. The placed models had no observed DDS request yet.
+
+  | Bricks | Triangles before | Triangles after | Processing seconds |
+  | ---: | ---: | ---: | ---: |
+  | 24 | 9,312 | 1,144 | 3.604 |
+  | 103 | 40,972 | 7,299 | 16.912 |
+  | 295 | 87,419 | 47,021 | 18.637 |
+  | 2 | 472 | 466 | 0.394 |
+
+* Picking up and editing these models, their inventory icons in game, browser UI,
+  MySQL runtime, deployment under sustained
   concurrent load and end-to-end GPU service operation remain unverified. Server HTTP checks
   alone cannot establish which mesh is drawn or whether the client reuses it.
