@@ -1,3 +1,4 @@
+#include "InventoryTrace.h"
 #include "Inventory.h"
 #include "GameMessages.h"
 #include "InventoryMessages.h"
@@ -218,6 +219,8 @@ void Inventory::AddManagedItem(Item* item) {
 	}
 
 	items.insert_or_assign(id, item);
+	if (type == eInventoryType::ITEMS || type == eInventoryType::MODELS)
+		INVENTORY_TRACE("add bag=%d slot=%u item=%llu lot=%d sub=%llu", int(type), slot, id, item->GetLot(), item->GetSubKey());
 
 	free--;
 }
@@ -231,6 +234,8 @@ void Inventory::RemoveManagedItem(Item* item) {
 		return;
 	}
 
+	if (type == eInventoryType::ITEMS || type == eInventoryType::MODELS)
+		INVENTORY_TRACE("remove bag=%d slot=%u item=%llu lot=%d sub=%llu", int(type), item->GetSlot(), id, item->GetLot(), item->GetSubKey());
 	items.erase(id);
 
 	free++;

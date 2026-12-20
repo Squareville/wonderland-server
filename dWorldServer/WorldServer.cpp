@@ -1,3 +1,4 @@
+#include "InventoryTrace.h"
 #include "DashboardActions.h"
 #include "Profiler.h"
 #include <optional>
@@ -276,6 +277,8 @@ int main(int argc, char** argv) {
 	Server::SetupLogger(g_ServiceName, "WorldServer/" + zoneStr + "/" + cloneStr + "/");
 	if (!Game::logger) return EXIT_FAILURE;
 	Game::config->LogSettings();
+	InventoryTrace::enabled = Game::config->GetValue("inventory_trace") == "1";
+	INVENTORY_TRACE("world-ready zone=%s clone=%s", zoneStr.c_str(), cloneStr.c_str());
 
 	LOG("Starting World server...");
 	LOG("Version: %s", std::string(BuildInfo::buildString).c_str());

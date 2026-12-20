@@ -1,3 +1,4 @@
+#include "InventoryTrace.h"
 #include "UgcManifest.h"
 #include "WorldPackets.h"
 
@@ -127,6 +128,7 @@ namespace {
 		const auto checksum = Database::Get()->GetUgcFileChecksum(blueprintId, "icon.dds");
 		if (!checksum || checksum->md5.size() != 32) return false;
 		Send(sysAddr, blueprintId, resourceType, checksum);
+		INVENTORY_TRACE("icon-manifest-sent bp=%llu", blueprintId);
 		return true;
 	}
 
@@ -259,7 +261,9 @@ void UgcManifest::OnRequest(const SystemAddress& sysAddr, LWOOBJID blueprintId, 
 		break;
 	}
 
+	INVENTORY_TRACE("icon-request bp=%llu", blueprintId);
 	if (TryAnswerIcon(sysAddr, blueprintId, resourceType)) return;
+	INVENTORY_TRACE("icon-wait bp=%llu", blueprintId);
 	// Not made yet: a client wants it, so a model still in its quiet period after a save is made now (as when a client
 	// asks the UGC server for it), and the request is answered when it's made
 	Database::Get()->ExpediteUgcModel(blueprintId);

@@ -1,3 +1,4 @@
+#include "InventoryTrace.h"
 #include "InventoryComponent.h"
 #include "ScriptMessages.h"
 #include "PropertyEditorComponent.h"
@@ -1191,16 +1192,19 @@ namespace {
 }
 
 void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
-	if (!Inventory::IsValidItem(item->GetLot())) return;
+	const auto decision = [&](const char* result) {
+		INVENTORY_TRACE("equip player=%llu item=%llu lot=%d bag=%d slot=%u result=%s", m_Parent->GetObjectID(),
+			item->GetId(), item->GetLot(), int(item->GetInventory()->GetType()), item->GetSlot(), result);
+	};
+	if (!Inventory::IsValidItem(item->GetLot())) return decision("invalid-lot");
 
 	// A pet's item is summoned, not equipped
 	const auto* const petControl = m_Parent->GetComponent<PetControlComponent>();
 	// Temp items should be equippable but other transfer items shouldn't be (for example the instruments in RB)
-	if (item->IsEquipped()
-		|| (item->GetInventory()->GetType() != TEMP_ITEMS && IsTransferInventory(item->GetInventory()->GetType()))
-		|| (petControl && petControl->IsPet(item->GetSubKey()))) {
-		return;
-	}
+	if (item->IsEquipped()) return decision("already-equipped");
+	if (item->GetInventory()->GetType() != TEMP_ITEMS && IsTransferInventory(item->GetInventory()->GetType()))
+		return decision("transfer-bag");
+	if (petControl && petControl->IsPet(item->GetSubKey())) return decision("pet");
 
 	auto* character = m_Parent->GetCharacter();
 
@@ -1231,7 +1235,7 @@ void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
 				break;
 			}
 
-			return;
+			return decision("rocket");
 		} else if (item->GetLot() == 8092) {
 			// Trying to equip a car
 			const auto proximityObjects = Game::entityManager->GetEntitiesByComponent(eReplicaComponentType::PROXIMITY_MONITOR);
@@ -1255,7 +1259,7 @@ void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
 					break;
 				}
 			}
-			return;
+			return decision("car");
 		}
 
 		const auto building = PropertyEditorComponent::InBuildMode(m_Parent);
@@ -1263,14 +1267,14 @@ void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
 		const auto type = static_cast<eItemType>(item->GetInfo().itemType);
 
 
-		if (!building && (item->GetLot() == 6086 || type == eItemType::LOOT_MODEL || type == eItemType::VEHICLE)) return;
+		if (!building && (item->GetLot() == 6086 || type == eItemType::LOOT_MODEL || type == eItemType::VEHICLE)) return decision("outside-build-mode");
 
 		if (type != eItemType::LOOT_MODEL && type != eItemType::MODEL) {
 			// A bound item is checked in its own context (LWOItemComponent, IsItemEquippable): the requirements that
 			// are not for it, the level ones, no longer count once the item is the player's
 			const auto context = item->GetBound() ? PreconditionContext::BoundItem : PreconditionContext::None;
 			if (!item->GetPreconditionExpression()->Check(m_Parent, context, true, item->GetId())) {
-				return;
+				return decision("precondition");
 			}
 		}
 	}
@@ -1302,6 +1306,7 @@ void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
 
 	UpdateSlot(item->GetInfo().equipLocation, ToEquippedItem(*item, true));
 	UnEquipOtherHand(*item);
+	decision("equipped");
 
 	ApplyBuff(item);
 
@@ -2137,7 +2142,7 @@ bool InventoryComponent::SetSkill(BehaviorSlot slot, uint32_t skillId) {
 		const auto old = index->second;
 		// Only remove the old skill from the client if no other slot still holds it.
 		// The client's acquiredSkillsInfo is keyed by skillID (one entry per skill),
-		// so RemoveSkill clears it globally — sending it while another slot still uses
+		// so RemoveSkill clears it globally â€” sending it while another slot still uses
 		// the same skillID would break that slot on the client.
 		const auto usedElsewhere = std::ranges::any_of(m_Skills, [&](const auto& pair) {
 			return pair.first != slot && pair.second == old;
@@ -2152,7 +2157,7 @@ bool InventoryComponent::SetSkill(BehaviorSlot slot, uint32_t skillId) {
 
 	// Only send AddSkill if the client doesn't already know about this skillID.
 	// The client early-exits on duplicate AddSkill (same skillID already in
-	// acquiredSkillsInfo) without updating the slot — so only send when it's new.
+	// acquiredSkillsInfo) without updating the slot â€” so only send when it's new.
 	const auto alreadyKnown = std::ranges::any_of(m_Skills, [&](const auto& pair) {
 		return pair.first != slot && pair.second == skillId;
 	});
@@ -2404,6 +2409,8 @@ bool InventoryComponent::OnGetObjectReportInfo(GameMessages::GetObjectReportInfo
 
 void InventoryComponent::OnEquipInventory(const GameMessages::EquipInventory& msg) {
 	Item* item = FindItemById(msg.itemToEquip);
+	INVENTORY_TRACE("equip-request player=%llu item=%llu lookup=%s", m_Parent->GetObjectID(), msg.itemToEquip,
+		!item ? "missing" : item->IsEquipped() ? "already-equipped" : "found");
 	if (!item) return;
 
 	item->Equip();
@@ -2413,6 +2420,7 @@ void InventoryComponent::OnEquipInventory(const GameMessages::EquipInventory& ms
 
 void InventoryComponent::OnUnEquipInventory(const GameMessages::UnEquipInventory& msg) {
 	auto* item = FindItemById(msg.itemToUnequip);
+	INVENTORY_TRACE("unequip-request player=%llu item=%llu found=%d", m_Parent->GetObjectID(), msg.itemToUnequip, int(item != nullptr));
 
 	if (!item) return;
 
@@ -2482,6 +2490,8 @@ eInventoryType InventoryComponent::GetInventoryTypeForMove(const LOT lot, const 
 }
 
 void InventoryComponent::OnMoveItemInInventory(const GameMessages::MoveItemInInventory& msg) {
+	INVENTORY_TRACE("move-request player=%llu item=%llu bag=%d dest=%d slot=%d", m_Parent->GetObjectID(),
+		msg.iObjID, int(msg.inventoryType), int(msg.destInvType), int(msg.slot));
 	// As LWOInventoryComponent_Common::msgMoveItemInInventory: the item is looked up in its inventory, and
 	// moves only to the inventory its LOT belongs in (or that inventory's vault)
 	const auto sourceType = static_cast<eInventoryType>(msg.inventoryType);

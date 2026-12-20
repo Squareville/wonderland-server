@@ -1,3 +1,4 @@
+#include "InventoryTrace.h"
 #include "PropertyManagementComponent.h"
 #include "PropertyEditorComponent.h"
 #include "UgcManifest.h"
@@ -917,7 +918,10 @@ void PropertyManagementComponent::UpdateModelPosition(Entity& builder, const LWO
 		rotation = { rotation.w, rotation.z, rotation.y, rotation.x };
 	}
 
+	INVENTORY_TRACE("place-request player=%llu item=%llu lot=%d slot=%u bp=%llu", builder.GetObjectID(), id,
+		item->GetLot(), item->GetSlot(), BrickByBrick::ConfigObjectId(item->GetConfig(), u"blueprintid"));
 	const auto modelId = PlaceModelFromItem(builder, *item, position, rotation);
+	INVENTORY_TRACE("place-result item=%llu model=%llu", id, modelId);
 	if (modelId == LWOOBJID_EMPTY) return;
 
 	// As a live server answered a placed model
@@ -1009,6 +1013,8 @@ void PropertyManagementComponent::DeleteModel(Entity& builder, const LWOOBJID id
 	// Only the player picking it up carries it
 	const auto received = inventoryComponent->ReceiveItem(LWOOBJID_EMPTY, itemLot, 1, eLootSourceType::PROPERTY, config, subKey, false,
 		{ .inventory = eInventoryType::MODELS, .showFlyingLoot = false, .equip = toBuilder && removal.equip });
+	INVENTORY_TRACE("pickup player=%llu model=%llu bp=%llu item=%llu reason=%d", receiver.GetObjectID(),
+		modelId, subKey ? model->GetVar<LWOOBJID>(u"blueprintid") : LWOOBJID_EMPTY, received.id, deleteReason);
 	if (received.id == LWOOBJID_EMPTY) {
 		LOG("Could not give model %llu back to %llu, leaving it on the property", modelId, receiver.GetObjectID());
 		if (!toBuilder) ChatPackets::Client::SystemMessage("This model is " + placerName() + "'s, and they have no room for it. It stays on the property.").Send(builder.GetSystemAddress());

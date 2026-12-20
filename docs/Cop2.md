@@ -163,3 +163,13 @@ were skipped. The original Windows baseline required portability changes.
   MySQL runtime, deployment under sustained
   concurrent load and end-to-end GPU service operation remain unverified. Server HTTP checks
   alone cannot establish which mesh is drawn or whether the client reuses it.
+
+## Inventory diagnostics
+
+On 20 December 2026 the lab owner requested “Get the diagnostic logging set up on the lab server and I'll let you know when it happens again.”
+
+Set `inventory_trace=1` in worldconfig.ini before starting WorldServer. The setting defaults to off. Remove it or set it to 0 and restart the worlds to disable it. Look for `[inventory]` in the affected world's log. The ms field is Unix time in milliseconds. The world-ready entry confirms the setting was read.
+
+Follow the item ID from the Items or Models bag through slot changes, equip requests and decisions. Loading an inventory also produces add entries. For a custom model, use the pickup or place-request entry to associate its inventory ID with its blueprint. Compare icon-request and icon-manifest-sent with the existing UgcServer Client download entry for that blueprint's DDS file. A cache hit may have no HTTP download. A manifest response alone does not prove the client displayed the icon.
+
+For a failed click, check the requested ID against the current Thinking Cap (LOT 6086) and recent model removals. A missing equip-request only tells us the handler did not record that request. The trace cannot observe client UI events.

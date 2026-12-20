@@ -1,3 +1,4 @@
+#include "InventoryTrace.h"
 #include "Item.h"
 #include "PetControlComponent.h"
 #include "EconomyLedger.h"
@@ -250,10 +251,12 @@ void Item::SetSlot(const uint32_t value) {
 		auto* item = pair.second;
 
 		if (item->slot == value) {
+			INVENTORY_TRACE("swap bag=%d item=%llu from=%u to=%u", int(inventory->GetType()), item->GetId(), value, slot);
 			item->slot = slot;
 		}
 	}
 
+	INVENTORY_TRACE("move bag=%d item=%llu from=%u to=%u", int(inventory->GetType()), id, slot, value);
 	slot = value;
 }
 
