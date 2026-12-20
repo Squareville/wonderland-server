@@ -1,4 +1,5 @@
 #include "ModelComponent.h"
+#include "UgcManifest.h"
 #include "CombatMessages.h"
 
 #include <cmath>
@@ -305,6 +306,11 @@ void ModelComponent::LoadBehavior(const LWOOBJID behaviorID, const size_t index,
 void ModelComponent::Resume() {
 	m_Dirty = true;
 	m_IsPaused = false;
+}
+
+void ModelComponent::OnEnterScope(Entity& player) {
+	const auto id = m_Parent->GetVar<LWOOBJID>(u"blueprintid");
+	if (id != LWOOBJID_EMPTY) UgcManifest::OnModelVisible(player.GetSystemAddress(), id);
 }
 
 void ModelComponent::Serialize(RakNet::BitStream& outBitStream, bool bIsInitialUpdate) {

@@ -143,7 +143,7 @@ namespace {
 
 	// The model's LXFML to one client, which builds the model from it (as when a property loads); false when there is
 	// no such model
-	bool SendLxfml(const SystemAddress& sysAddr, LWOOBJID blueprintId) {
+	bool SendLxfml(const SystemAddress& sysAddr, LWOOBJID blueprintId, bool meshMade) {
 		const auto now = std::chrono::steady_clock::now();
 		if (g_Switches.SentWithin(sysAddr, blueprintId, LXFML_RESEND_AFTER, now)) return true;
 
@@ -156,7 +156,7 @@ namespace {
 		if (packet.empty()) return false;
 		response.models.push_back({ blueprintId, std::move(packet) });
 		response.Send(sysAddr);
-		g_Switches.LxfmlSent(sysAddr, blueprintId, now);
+		g_Switches.LxfmlSent(sysAddr, blueprintId, now, meshMade ? UgcManifest::Source::CollisionOnly : UgcManifest::Source::Load);
 		// Its mesh is wanted: a model still in its quiet period after a save is made now
 		Database::Get()->ExpediteUgcModel(blueprintId);
 		LOG_DEBUG("Sent the LXFML of %llu for the client to build", static_cast<unsigned long long>(blueprintId));
@@ -164,24 +164,27 @@ namespace {
 	}
 }
 
-void UgcManifest::ServedMeshSwitches::LxfmlSent(const SystemAddress& sysAddr, const LWOOBJID blueprintId, const Clock::time_point now) {
-	std::erase_if(m_LxfmlSent, [now](const auto& sent) { return now - sent.second >= BUILD_SETTLE; });
+void UgcManifest::ServedMeshSwitches::LxfmlSent(const SystemAddress& sysAddr, const LWOOBJID blueprintId, const Clock::time_point now, Source source) {
+	std::erase_if(m_LxfmlSent, [now](const auto& sent) { return now - sent.second.at >= BUILD_SETTLE; });
 	const Key key{ sysAddr, blueprintId };
-	m_LxfmlSent[key] = now;
+	m_LxfmlSent[key] = { now, source };
+	if (source != Source::CollisionOnly) m_Awaiting.insert(key);
+	if (source == Source::BuilderSave) return;
 	// A switch now would be undone by the build this starts
 	if (const auto due = m_Due.find(key); due != m_Due.end()) due->second = std::max(due->second, now + BUILD_SETTLE);
 }
 
 bool UgcManifest::ServedMeshSwitches::SentWithin(const SystemAddress& sysAddr, const LWOOBJID blueprintId, const Clock::duration within, const Clock::time_point now) const {
 	const auto sent = m_LxfmlSent.find({ sysAddr, blueprintId });
-	return sent != m_LxfmlSent.end() && now - sent->second < within;
+	return sent != m_LxfmlSent.end() && now - sent->second.at < within;
 }
 
 void UgcManifest::ServedMeshSwitches::Schedule(const SystemAddress& sysAddr, const LWOOBJID blueprintId, const Clock::time_point now) {
 	const Key key{ sysAddr, blueprintId };
 	auto due = now;
-	if (const auto sent = m_LxfmlSent.find(key); sent != m_LxfmlSent.end()) due = std::max(due, sent->second + BUILD_SETTLE);
+	if (const auto sent = m_LxfmlSent.find(key); sent != m_LxfmlSent.end() && sent->second.source != Source::BuilderSave) due = std::max(due, sent->second.at + BUILD_SETTLE);
 	if (const auto pending = m_Due.find(key); pending != m_Due.end()) due = std::max(due, pending->second);
+	m_Awaiting.insert(key);
 	m_Due[key] = due;
 }
 
@@ -196,6 +199,7 @@ std::vector<UgcManifest::ServedMeshSwitches::Switch> UgcManifest::ServedMeshSwit
 }
 
 void UgcManifest::ServedMeshSwitches::Forget(const SystemAddress& sysAddr) {
+	std::erase_if(m_Awaiting, [&sysAddr](const Key& key) { return key.first == sysAddr; });
 	std::erase_if(m_LxfmlSent, [&sysAddr](const auto& sent) { return sent.first.first == sysAddr; });
 	std::erase_if(m_Due, [&sysAddr](const auto& pending) { return pending.first.first == sysAddr; });
 }
@@ -249,7 +253,7 @@ void UgcManifest::OnRequest(const SystemAddress& sysAddr, LWOOBJID blueprintId, 
 		return;
 	case eAction::SEND_LXFML:
 		// Not a player model (or gone): answered as not known, so the client doesn't wait for ever
-		if (!SendLxfml(sysAddr, blueprintId)) Send(sysAddr, blueprintId, resourceType, std::nullopt);
+		if (!SendLxfml(sysAddr, blueprintId, meshMade)) Send(sysAddr, blueprintId, resourceType, std::nullopt);
 		return;
 	case eAction::WAIT:
 		break;
@@ -406,10 +410,12 @@ namespace {
 				if (model->GetIsGhostingCandidate() && (!ghost || !ghost->IsObserved(model->GetObjectID()))) continue;
 				shown.push_back(model->GetObjectID());
 			}
+			// Leave the refresh outstanding until placement or re-entry into scope.
 			if (shown.empty()) continue;
 			const auto checksum = Database::Get()->GetUgcFileChecksum(pending.blueprintId, "model.nif");
 			if (!checksum || checksum->md5.size() != 32) continue;
 			UgcManifest::SwitchClient(pending.sysAddr, pending.blueprintId, *checksum, shown);
+			g_Switches.Delivered(pending.sysAddr, pending.blueprintId);
 			LOG("Switching %s to the served mesh of model %llu (%zu placed)", pending.sysAddr.ToString(), static_cast<unsigned long long>(pending.blueprintId), shown.size());
 		}
 	}
@@ -431,9 +437,21 @@ size_t UgcManifest::OnPropertyLoading(const SystemAddress& sysAddr, const LWOOBJ
 	return sent;
 }
 
-void UgcManifest::OnLxfmlSent(const SystemAddress& sysAddr, const LWOOBJID blueprintId) {
+void UgcManifest::OnLxfmlSent(const SystemAddress& sysAddr, const LWOOBJID blueprintId, Source source) {
 	if (sysAddr == UNASSIGNED_SYSTEM_ADDRESS) return;
-	g_Switches.LxfmlSent(sysAddr, blueprintId, std::chrono::steady_clock::now());
+	g_Switches.LxfmlSent(sysAddr, blueprintId, std::chrono::steady_clock::now(), source);
+}
+
+void UgcManifest::OnModelVisible(const SystemAddress& addr, const LWOOBJID blueprintId) {
+	if (!g_Switches.NeedsRefresh(addr, blueprintId) || !ServesMesh(blueprintId)) return;
+	// Defer until Update so construction and the placement response go out first.
+	g_Switches.Schedule(addr, blueprintId, Clock::now());
+}
+
+void UgcManifest::OnModelPlaced(const LWOOBJID blueprintId) {
+	for (const auto* player : PlayerManager::GetAllPlayers()) {
+		if (player) OnModelVisible(player->GetSystemAddress(), blueprintId);
+	}
 }
 
 void UgcManifest::OnModelsMade(const std::vector<LWOOBJID>& blueprintIds) {
@@ -449,8 +467,7 @@ void UgcManifest::OnModelsMade(const std::vector<LWOOBJID>& blueprintIds) {
 		if (g_PropertyReload && g_PropertyReload->blueprintIds.contains(id)) continue;
 		const auto placed = std::count_if(models.begin(), models.end(), [id](Entity* model) { return model && model->GetVar<LWOOBJID>(u"blueprintid") == id; });
 		if (placed == 0) continue;
-		// A client sent the model's LXFML lately may still be building it, and its build would undo the switch: it's
-		// switched once it can't be building it any more, the others now
+		// Recent loads wait for the temporary client build. The builder switches immediately.
 		for (auto* const player : players) {
 			if (player) g_Switches.Schedule(player->GetSystemAddress(), id, now);
 		}

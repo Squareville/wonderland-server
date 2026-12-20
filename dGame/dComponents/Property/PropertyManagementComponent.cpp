@@ -1,5 +1,6 @@
 #include "PropertyManagementComponent.h"
 #include "PropertyEditorComponent.h"
+#include "UgcManifest.h"
 #include "ObjectMessages.h"
 #include "PropertyRent.h"
 #include "ChatPackets.h"
@@ -841,6 +842,7 @@ LWOOBJID PropertyManagementComponent::PlaceModelFromItem(const Entity& builder, 
 		if (behaviors != config.end() && behaviors->second) modelConfig.Insert<std::string>(u"userModelBehaviors", behaviors->second->GetValueAsString());
 		if (const auto modelType = PlacedModelType(config)) modelConfig.Insert<int32_t>(u"modelType", *modelType);
 		model = SpawnModel(BrickByBrick::MODEL_OBJECT_LOT, modelId, position, rotation, modelConfig, builder.GetObjectID());
+		if (model) UgcManifest::OnModelPlaced(blueprintId);
 	} else {
 		// A premade model gets a new UGID each time it is placed (live: the placed model's id, then a new item id
 		// when it is picked up)

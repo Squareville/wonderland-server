@@ -4,6 +4,7 @@
 #include <chrono>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,8 +32,8 @@
  *   stays the served one.
  * * A client building a model from its LXFML writes its own .nif over the served one and caches that file's MD5 as the
  *   NIF's manifest info when it's done (LWOBBBInterface::GenerateModelFromLxfml;
- *   MainThread_ProcessModelResponse). So a client is switched to a served mesh only once it can't still be
- *   building that model (ServedMeshSwitches).
+ *   MainThread_ProcessModelResponse). Property loads and requests allow a grace period for this.
+ *   The builder can switch as soon as the saved mesh is ready.
  *
  * Main thread only: each lookup is one indexed query and the answers are sent from here. See docs/UgcServer.md.
  */
@@ -44,6 +45,7 @@ namespace UgcManifest {
 
 	// Which clients get switched to which served meshes, and when: at once, or BUILD_SETTLE after the model's LXFML was
 	// last sent to that client (a switch made while it builds is undone by its build). Main thread only.
+	enum class Source { Load, BuilderSave, CollisionOnly };
 	class ServedMeshSwitches {
 	public:
 		struct Switch {
@@ -51,8 +53,11 @@ namespace UgcManifest {
 			LWOOBJID blueprintId{};
 		};
 
-		// The model's LXFML was sent to the client: a switch waiting for it waits BUILD_SETTLE from now
-		void LxfmlSent(const SystemAddress& sysAddr, LWOOBJID blueprintId, Clock::time_point now);
+		// Remember the send for deduplication. Only a builder save skips the grace period.
+		void LxfmlSent(const SystemAddress& sysAddr, LWOOBJID blueprintId, Clock::time_point now, Source source = Source::Load);
+		// A held model can be absent when the worker finishes or when a switch becomes due.
+		bool NeedsRefresh(const SystemAddress& addr, LWOOBJID id) const { return m_Awaiting.contains({ addr, id }); }
+		void Delivered(const SystemAddress& addr, LWOOBJID id) { m_Awaiting.erase({ addr, id }); }
 		// The model's LXFML was sent to the client less than `within` ago
 		bool SentWithin(const SystemAddress& sysAddr, LWOOBJID blueprintId, Clock::duration within, Clock::time_point now) const;
 		// The client is to be switched to the model's served mesh once it can't be building it any more
@@ -65,7 +70,9 @@ namespace UgcManifest {
 
 	private:
 		using Key = std::pair<SystemAddress, LWOOBJID>;
-		std::map<Key, Clock::time_point> m_LxfmlSent;
+		struct Sent { Clock::time_point at; Source source; };
+		std::map<Key, Sent> m_LxfmlSent;
+		std::set<Key> m_Awaiting;
 		std::map<Key, Clock::time_point> m_Due;
 	};
 
@@ -118,7 +125,9 @@ namespace UgcManifest {
 	size_t OnPropertyLoading(const SystemAddress& sysAddr, LWOOBJID propertyId);
 
 	// A model's LXFML was sent to a client another way (a brick by brick save, a property load): it builds the model
-	void OnLxfmlSent(const SystemAddress& sysAddr, LWOOBJID blueprintId);
+	void OnLxfmlSent(const SystemAddress& sysAddr, LWOOBJID blueprintId, Source source = Source::Load);
+	void OnModelPlaced(LWOOBJID blueprintId);
+	void OnModelVisible(const SystemAddress& addr, LWOOBJID blueprintId);
 
 	// Switches one client to a model's served mesh: the served NIF's checksum (the client's cached one is its own build's),
 	// then NotifyClientUGCModelReady to each of `modelIds` (flushes the cached NIF, HKX and LXFML and preloads the NIF,

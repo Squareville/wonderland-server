@@ -328,12 +328,17 @@ serving), the worlds:
   client flushes its cached NIF, HKX and LXFML and downloads the served NIF), and 1.5 s later each copy taken down for
   that player and constructed again 1 s after that; the new object draws the served NIF and loads the client's own HKX
   (still cached), so it keeps collision.
-* **Waiting for the client's own build**: a player sent the model's LXFML less than 30 s before (`BUILD_SETTLE`: the
-  property load, a request for a model not made yet, the owner's brick by brick save) may still be building it, and
-  that build would put its own NIF and checksum back after the switch. Such a player is switched 30 s after the last
-  LXFML sent to them (`UgcManifest::ServedMeshSwitches`); another LXFML sent meanwhile starts the 30 s again. The
-  others are switched at once. This is the common case: another player's client asks for a model the owner just
-  placed, gets its LXFML, and the UGC server is told to make that model now (`ExpediteUgcModel`).
+* **Switch timing.** A Brick-by-Brick save records the builder's blueprint for resend suppression. The builder
+  switches as soon as COP2 publishes the mesh. The separate save debounce still applies. Property loads and
+  source requests retain the 30 s grace period after the last LXFML delivery. A client's local build can finish
+  late and replace the downloaded NIF and checksum. There is no confirmed completion signal for that build.
+* **Pickup and placement.** The world remembers outstanding refreshes per client and blueprint until dispatch
+  or disconnect. If a model is held or out of view at completion or at the deadline, placement or entry into
+  view checks for a ready mesh and schedules the switch again. An HKX request for an already served mesh
+  does not by itself create a new refresh.
+  On 20 December 2026 the tester reported "it doesn't seem to be reprocessing even though I recolored and resaved it."
+  The main dragon mesh finished processing in 4.435 s. Its pickup overlapped the old 30 s deadline. The two
+  smaller meshes downloaded while the main one remained the client's temporary copy.
   A model made again unchanged (after eviction) isn't sent. Nothing polls: one message per batch of made models.
 
 * **`/reprocessproperty [options]`** (GM 8): every model placed on the property the player is on goes back to the UGC

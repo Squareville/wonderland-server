@@ -131,6 +131,43 @@ namespace {
 }
 
 // A client never sent the model's LXFML (it built the model long ago, or never): switched at once
+TEST(UgcServedMeshSwitchesTests, BuilderSwitchesOnCompletionWhileVisitorWaits) {
+	UgcManifest::ServedMeshSwitches switches;
+	const auto now = UgcManifest::Clock::now();
+	switches.LxfmlSent(Address(1), 1234, now, UgcManifest::Source::BuilderSave);
+	switches.LxfmlSent(Address(2), 1234, now);
+	EXPECT_TRUE(switches.SentWithin(Address(1), 1234, std::chrono::seconds(10), now));
+	switches.Schedule(Address(1), 1234, now);
+	switches.Schedule(Address(2), 1234, now);
+	const auto due = switches.TakeDue(now);
+	ASSERT_EQ(due.size(), 1);
+	EXPECT_EQ(due.front().sysAddr, Address(1));
+	EXPECT_EQ(switches.TakeDue(now + UgcManifest::BUILD_SETTLE).size(), 1);
+}
+
+TEST(UgcServedMeshSwitchesTests, HeldAcrossCompletionOrDeadlineRefreshesOnceOnPlacement) {
+	UgcManifest::ServedMeshSwitches switches;
+	const auto now = UgcManifest::Clock::now();
+	const auto later = now + UgcManifest::BUILD_SETTLE;
+	switches.LxfmlSent(Address(1), 1234, now);
+	EXPECT_TRUE(switches.NeedsRefresh(Address(1), 1234));
+	switches.Schedule(Address(1), 1234, now);
+	ASSERT_EQ(switches.TakeDue(later).size(), 1);
+	// No entity was visible when the switch came due. Do not poll while the item is held.
+	EXPECT_EQ(switches.Pending(), 0);
+	EXPECT_TRUE(switches.NeedsRefresh(Address(1), 1234));
+	EXPECT_FALSE(switches.NeedsRefresh(Address(2), 1234));
+	switches.Schedule(Address(1), 1234, later);
+	switches.Schedule(Address(1), 1234, later);
+	ASSERT_EQ(switches.TakeDue(later).size(), 1);
+	switches.Delivered(Address(1), 1234);
+	switches.LxfmlSent(Address(1), 1234, later, UgcManifest::Source::CollisionOnly);
+	EXPECT_FALSE(switches.NeedsRefresh(Address(1), 1234));
+	switches.LxfmlSent(Address(1), 5678, later);
+	switches.Forget(Address(1));
+	EXPECT_FALSE(switches.NeedsRefresh(Address(1), 5678));
+}
+
 TEST(UgcServedMeshSwitchesTests, SwitchedAtOnceWithoutARecentLxfml) {
 	UgcManifest::ServedMeshSwitches switches;
 	const auto t0 = UgcManifest::Clock::time_point{} + std::chrono::hours(1);

@@ -69,6 +69,7 @@ public:
 	bool OnGetObjectReportInfo(GameMessages::GetObjectReportInfo& reportInfo);
 
 	void Serialize(RakNet::BitStream& outBitStream, bool bIsInitialUpdate) override;
+	void OnEnterScope(Entity& player) override;
 
 	/**
 	 * Returns the original position of the model

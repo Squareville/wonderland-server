@@ -318,8 +318,8 @@ void BBBComponent::Save(const LWOOBJID localId, const std::string& sd0Data) {
 		responseModel.data = model.sd0;
 	}
 	response.Send(m_Parent->GetSystemAddress());
-	// The client builds the models from it: the switch to their served meshes waits for that (UgcManifest)
-	for (const auto& model : models) UgcManifest::OnLxfmlSent(m_Parent->GetSystemAddress(), model.blueprintId);
+	// The builder already has the local model. Keep resend suppression without delaying the finished mesh.
+	for (const auto& model : models) UgcManifest::OnLxfmlSent(m_Parent->GetSystemAddress(), model.blueprintId, UgcManifest::Source::BuilderSave);
 
 	for (auto* item : ItemsIn(*inventory, eInventoryType::MODELS_IN_BBB)) {
 		item->SetCount(0, false, false, false, eLootSourceType::INVENTORY);
