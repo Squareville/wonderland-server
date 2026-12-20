@@ -153,6 +153,23 @@ were skipped. The original Windows baseline required portability changes.
   delayed switch. The cached model stopped movement at X = -16.171. After leaving and
   returning in the same process both blocked movement at X approximately -16.18 with
   the same relative approach. No further NIF download was logged for the fresh model.
+* On 19 December 2026 a controlled comparison used the same 1.10.64 Windows client,
+  visitor and six previously unseen blueprint IDs with identical source bytes. Each
+  clone of Block Yard contained two copies at X -16, Z -35 and -55. After a zone
+  transfer the visitor teleported to X -14.4, Y 433 and Z -36.6 and -56.6.
+  The table records Y from /loc. Ground height was 432.888.
+
+  | Clone and delivery mode | First model | Second model |
+  | --- | ---: | ---: |
+  | 4, client build with manifests off | 434.876 | 434.878 |
+  | 5, served meshes with local collision cache off | 434.884 | 434.699 |
+  | 6, experimental collision cache on | 432.888 | 432.888 |
+  | 6, re-entry in the same client process | 434.692 | 434.876 |
+
+  Both fresh cache lookups on clone 6 produced HTTP 404 followed by source delivery.
+  All six collision files existed. Only clone 6 retained the served meshes on disk.
+  The first-visit collision regression follows the experimental cache path. This
+  compares modes in the same server build, not a capture of the historical Live service.
 * Owner editing, browser UI, MySQL runtime, deployment under sustained
   concurrent load and end-to-end GPU service operation remain unverified. Server HTTP checks
   alone cannot establish which mesh is drawn or whether the client reuses it.
