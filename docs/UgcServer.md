@@ -324,7 +324,9 @@ serving), the worlds:
   once and schedules the standard mesh switch after the build settles. A disconnect clears the lookup state.
   The server neither stores nor produces collision files. Disable the flag to restore the usual source response.
   This experiment assumes a new blueprint ID for changed geometry. A valid 0 response cannot detect stale local
-  collision for a reused ID. Keep this setting off outside testing until both fresh and returning clients pass.
+  collision for a reused ID. A Windows 1.10.64 restart test reused all four optimized meshes without another NIF
+  request (see docs/Cop2.md). Keep this setting experimental until first-visit collision
+  is verified for newly built models.
 * **Any model file of a model that isn't made** (e.g. a model someone else just placed, or `ugc_manifest_models=0`):
   the model's LXFML to that client (once per 10 seconds for the three requests), which builds it itself, so a model is
   never left waiting. A blueprint that isn't a player model gets valid 0.

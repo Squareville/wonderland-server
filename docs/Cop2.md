@@ -139,6 +139,16 @@ were skipped. The original Windows baseline required portability changes.
 * The experimental cache branch passed 56 game tests including placed model initialization
   and the cache miss packet test, and 21 UGC tests on each platform. The Live failure packet
   in WorldPacketsTests concerns an icon. It does not establish the Live property sequence.
-* Cache reuse after restart, owner editing, browser UI, MySQL runtime, deployment under sustained
+* On 19 December 2026 the lab visitor entered zone 1150 clone 1 with the experimental
+  local collision cache enabled. Three models already had local collision. The fourth
+  (a new three-brick blueprint) received HTTP 404 for collision, built locally and
+  downloaded its optimized mesh a second time after the 30-second delay. All four
+  on-disk NIFs then matched the inflated server files. After exiting the Windows client
+  completely, starting a new process and visiting the same clone, all four models were
+  visible. The UGC log recorded zero further NIF requests. Both hashes and modification
+  times were unchanged for all four NIFs and all four local collision files. Movement
+  against the pedestal and the new model was constrained after restart. Collision on
+  the new model during the first visit was inconclusive. Retest it before rollout.
+* Owner editing, browser UI, MySQL runtime, deployment under sustained
   concurrent load and end-to-end GPU service operation remain unverified. Server HTTP checks
   alone cannot establish which mesh is drawn or whether the client reuses it.
