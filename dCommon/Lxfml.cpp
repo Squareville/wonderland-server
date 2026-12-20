@@ -419,6 +419,9 @@ std::vector<Lxfml::Result> Lxfml::Split(const std::string_view data, const NiPoi
 			}
 		}
 
+		// An empty parent can still have bricks in its child groups.
+		if (bricksIncluded.empty()) continue;
+
 		// Iteratively include any RigidSystems that reference any boneRefsIncluded
 		// and check if those rigid systems' bricks span other groups
 		bool changed = true;
@@ -538,6 +541,8 @@ std::vector<Lxfml::Result> Lxfml::Split(const std::string_view data, const NiPoi
 				}
 			}
 		}
+		if (bricksIncluded.empty()) continue;
+
 		// mark used
 		for (const auto& b : bricksIncluded) usedBrickRefs.insert(b);
 		usedRigidSystems.insert(rs);

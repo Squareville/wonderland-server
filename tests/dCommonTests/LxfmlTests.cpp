@@ -191,6 +191,34 @@ static void TestSplitUsesAllBricksAndNoDuplicatesHelper(const std::string& filen
 	for (const auto& s : originalGroupSet) ASSERT_NE(usedGroupSet.find(s), usedGroupSet.end()) << "Group missing in splits in " << filename;
 }
 
+TEST(LxfmlTests, SplitSkipsEmptyGroupsAndRigidSystems) {
+	// Brick mode can leave empty groups alongside groups that still contain models.
+	const auto results = Lxfml::Split(R"(<LXFML versionMajor="5">
+		<Bricks>
+			<Brick refID="0" designID="3001"><Part refID="0"><Bone refID="0"/></Part></Brick>
+			<Brick refID="1" designID="3002"><Part refID="1"><Bone refID="1"/></Part></Brick>
+			<Brick refID="2" designID="3003"><Part refID="2"><Bone refID="2"/></Part></Brick>
+		</Bricks>
+		<RigidSystems>
+			<RigidSystem/>
+			<RigidSystem><Rigid refID="0" boneRefs="99"/></RigidSystem>
+			<RigidSystem><Rigid refID="1" boneRefs="1"/></RigidSystem>
+		</RigidSystems>
+		<GroupSystems><GroupSystem>
+			<Group partRefs=""/>
+			<Group partRefs="99"/>
+			<Group partRefs=""><Group partRefs="0"/></Group>
+		</GroupSystem></GroupSystems>
+	</LXFML>)");
+
+	ASSERT_EQ(results.size(), 3);
+	for (size_t i = 0; i < results.size(); ++i) {
+		const auto contents = Lxfml::ReadContents(results[i].lxfml);
+		ASSERT_EQ(contents.designIds.size(), 1);
+		EXPECT_EQ(contents.designIds.front(), 3001 + i);
+	}
+}
+
 TEST(LxfmlTests, SplitGroupIssueFile) {
 	// Specific test for the group issue file
 	TestSplitUsesAllBricksAndNoDuplicatesHelper("group_issue.lxfml");
