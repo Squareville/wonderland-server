@@ -1269,7 +1269,7 @@ void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
 			// A bound item is checked in its own context (LWOItemComponent, IsItemEquippable): the requirements that
 			// are not for it, the level ones, no longer count once the item is the player's
 			const auto context = item->GetBound() ? PreconditionContext::BoundItem : PreconditionContext::None;
-			if (!item->GetPreconditionExpression()->Check(m_Parent, context)) {
+			if (!item->GetPreconditionExpression()->Check(m_Parent, context, true, item->GetId())) {
 				return;
 			}
 		}
