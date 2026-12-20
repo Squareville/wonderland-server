@@ -105,516 +105,36 @@ shares its connection ("UGC site Info: Sharing main download connection" in the 
 
 ## Processing
 
-Player models (`ugc` rows) are made the way LU Toolbox (the Blender add-on the community makes LU models with) makes
-them: its importer, Process Model, Bake Lighting (AO only) and its icon renderer, with its defaults as the settings'
-defaults. The table below goes through it step by step.
+Install the tracing-enabled COP2 0.5.0 worker beside UgcServer (`cop2.exe` on Windows or
+`cop2` on Linux), or set `cop2_path` in ugcconfig.ini. Use a worker that supports
+`--icon-from-nif`, `--unlit`, `--preview` and `--assembly`. The server builds independently
+of COP2. Provide an unpacked effective client via `client_location`, including cdclient.fdb,
+the brick library and the modular meshes. The worker needs read access and private temporary
+space. Run the [acceptance checks](Cop2.md) before enabling downloads.
 
-At a glance, one model: queued in the database (after the owner's quiet period, staff requests first) -> read the
-LXFML -> build each level of detail from the client's brick primitives -> colors, transparency and variation ->
-remove faces nobody can see -> bake ambient occlusion into the vertex colors -> sort bricks into shader groups
-(plastic, transparent, metal, brushed steel, glow, glitter) -> write the NIF -> draw the icon from that NIF -> store
-the files (`.gz`/`.checksum` and `.sd0`), their checksums and the stats -> tell the worlds (`UGC_MODELS_MADE`), which
-tell the clients showing the model. A worker thread does steps 1 to 7; the main thread does the queue, the database
-and the notices (see Threads). Cars and rockets are made once per combination of modules (icon only).
+The UGC worker passes a copy of the saved XML to COP2. It never writes the source row's
+LXFML. COP2 generates three levels of detail, removes hidden faces, varies materials,
+bakes vertex lighting and draws a 128 px DDS and matching PNG. The unlit mesh is for the
+dashboard. Only the baked mesh goes to the client. To keep icon redraws reproducible the
+first icon uses the serialized NIF with the same model ID as the redraw seed. For glow,
+only information retained in the NIF is available to that render.
 
-1. The LXFML is read from `ugc.lxfml` (an sd0 stream). Parts come from `Bricks/Brick/Part` (LXFML 5: row-major
-   rotation and translation per bone) or `Scene/Model/Group/Part` (LXFML 4: axis angle).
-2. Each level of detail in `lods` (default `0,2`, as LU Toolbox imports) is built from the client's LDD primitives,
-   `res/brickprimitives/lod<n>/<design>.g`, `.g1`, ... (read like the game does: loose files first, then the client's
-   packs, so packed clients and bricks added to them work) (sub-part `i` uses the part's `i`-th material, material 0 meaning
-   the part's first). Colors come from LU Toolbox's palette (`color_palette=lu_toolbox`; `brickdb` uses the client's
-   `Materials.xml`): LU's colors, the LDD colors LU doesn't have mapped onto the nearest LU one, colors LU Toolbox doesn't know but the
-   client's `Materials.xml` has (colors added to the brick database) from `Materials.xml`, unknown ones black. A
-   brick is transparent only when all of its materials are; transparent bricks get `transparent_opacity` (58.82%).
-   `transparent_colors` (default 129; `none`: no colors) names colors that are transparent whatever `Materials.xml`
-   says (129, "Tr. Bright Bluish Violet with Glitter", has alpha 255 there); a color named there gets
-   `transparent_opacity`.
-   `color_brightness` (percent, default 100: unchanged) scales the models' colors after the variation below, not
-   the icons'.
-3. Color variation: each material of each brick has its brightness shifted like LU Toolbox's "Apply Color Variation":
-   the color's HSV value is taken to a 1/2.224 gamma, moved by a random amount of up to `color_variation`/200 (5%:
-   0.025) either way, times the color's own amount (black 0.4, orange 1.5, ...), clamped and taken back; hue and
-   saturation stay. The random number comes from the model's id, the brick's index and the material, so making a
-   model again gives the same colors, and every LOD the same (LU Toolbox restarts its random sequence per LOD).
-   With `color_variation_mode=live` ("Live accurate") instead: a whole number from -6 to 6 (each equally likely, from
-   the same random number) is added to each of the color's 0-255 sRGB channels, clamped; transparent bricks keep their
-   color, and `color_variation` isn't used. Both kinds apply to either processor: with `toolbox-blender` the worker
-   sets LU Toolbox's own variation to `color_variation`, or puts the live accurate one in its place for that make.
-4. Faces nobody can see are removed from the opaque bricks (they're rendered from 42 directions and triangles that
-   never show are dropped; transparent bricks hide nothing and aren't touched; see "Hidden faces" below).
-   `hsr_ground_plane=1` also drops what can only be seen from below.
-5. Ambient occlusion is baked like LU Toolbox's Bake Lighting with AO Only: 64 rays per vertex (`ao_samples`) over
-   the hemisphere around the vertex normal (cosine weighted, the same pattern every time, so a model made again comes
-   out the same), each blocked when it hits an opaque triangle within 5 (`ao_distance`); the vertex's occlusion is the
-   share of rays that get out, and its light `1 - ao_strength * (1 - occlusion)` (default strength 1), multiplied into
-   the vertex color in linear space (`UgcRender::BakeAo`). It is ray-cast visibility, not path
-   tracing: no light bounces, no color bleeding, as Cycles' AO-only bake. Transparent bricks are neither baked nor
-   occlude; glowing colors add their glow times 6 (Glow Strength 3 x Glow Multiplier 2). The model alone is used: other
-   models on the property and the terrain don't occlude it. The light is multiplied into
-   the vertex colors (the NIF has one color set; LU Toolbox keeps it in a "Lit" layer beside "Col").
-6. The meshes are written as a Gamebryo 20.3.0.9 NIF (user version 0, the client's own version) laid out like LU
-   Toolbox's exports and the game's own brick models (`res/BrickModels/ndmade`): the root `SceneNode_Model`, an
-   `NiLODNode` `S01_Opaque_Model` (and `S01_Alpha_Model` for transparent bricks) with `NiRangeLODData` holding each
-   level's distances (LU Toolbox's: with LODs 0 and 2, 0-100 and 100-10000), a node `LOD_<n>` per level and its
-   shapes under it, named like the group. Bricks with another look get groups of their own, drawn with the client's
-   shaders (`S<id>_Metal_Model`, `_Brushed_Model`, `_Glow_Model`, `_Glitter_Model`, `_GlitterAlpha_Model`; satin
-   stays in `S01_Alpha` with its own opacity and whitening): see "Metal and glow", "Glitter" and "Satin" below. Shapes
-   have vertex colors, a white material and, when transparent, alpha blending. Opaque shapes are divided at 65535 vertices along their longest side (LU Toolbox's divide_mesh);
-   transparent bricks are one shape each unless `combine_transparent=1`. Vertices are in LDD's Y-up space with
-   identity transforms, like the game's own brick models.
-7. The icon is drawn from the finished `.nif`: it is read back with the same reader as the client's files (NifFile,
-   LOD 0) and rasterized, so it shows exactly what the game shows, with the color variation, the faces that were
-   removed and the lighting baked into the vertex colors (so the icon adds no occlusion of its own). The camera and
-   framing is LU Toolbox's icon renderer's (its UGC render add-on's BrickBuild scene: a 50 mm lens, 39.6 degrees, from
-   53.4 degrees around and 19.5 above, framed at 1.03, the sun from 21 degrees around and 50.3 above). The light (world
-   light, a fill from the camera, the sun with soft shadows, a highlight, exposure and contrast) is set so the icons are
-   as bright as the game's own model icons (`res/textures/ui/inventory/models`: mean luminance 120 of 255 over 150 of
-   them; ours 118 on a set of player models). Drawn by a software rasterizer (no GPU, no display), 4x4 supersampled,
-   on a transparent background: `icon.png` for the dashboard and an `icon.dds` for the client, written like
-   the client's own 128x128 icons (DXT5, no mipmaps, header flags 0x81007 with the linear size, caps 0x1000).
-
-   The light settings are `icon_world_light`, `icon_sun_light`, `icon_fill`, `icon_specular`, `icon_shininess`,
-   `icon_exposure`, `icon_contrast`, `icon_shadow_strength` and `icon_ao_strength` (new names: the older
-   `icon_ambient`, `icon_sun_strength` and `icon_shadows` lines of existing ugcconfig.ini files, with the darker
-   values, are no longer read). Every framing and light value (key, `icon_*` setting, range, default) is listed once in `UgcIconParams`; the
-   settings, the dashboard's settings page and its icon editor are built from that list. Values come from the settings,
-   then the kind's preset (a car or rocket build type from the client's `ModularBuildComponent`; player models have none:
-   each is a different size and shape, so its icon is fitted to it from the settings, and the dashboard refuses a player
-   model preset), then the item's own (a model, or a combination of car or rocket modules), the last two in
-   `ugc_icon_settings`.
-
-   **The pose.** The camera, the model's turn and the crop are worked out in `UgcIconPose` (shared with the
-   dashboard's editor, see below), in this order: the model is turned about its origin by `modelYaw` (around +Y),
-   then `modelPitch` (around +X), then `modelRoll` (around +Z), i.e. R = Ry * Rx * Rz (three.js's Euler order `YXZ`;
-   settings `icon_model_yaw`, `icon_model_pitch`, `icon_model_roll`, all 0 by default so icons stay as they were). A car
-   or rocket is first turned by its build type's `AdditionalModelRotation`. The camera then looks at the centre of the
-   turned model's bounds from `yaw` (around +Y, from +Z towards +X) and `pitch` (up), as far away as makes the bounding
-   sphere fill the field of view `fov` (a perspective projection, the camera's up is +Y). Last the picture is cropped
-   to the model's projected bounds: scaled so their larger side fills the icon divided by `margin` (1 fills it, more
-   leaves a border), centred, then moved by `offsetX` and `offsetY` (shares of the icon's width and height). The
-   camera's distance follows from the field of view and the border, and the shift is the target moved in the picture,
-   so these parameters describe every pose the icon can have.
-8. `stats.json` records the bricks, each LOD's triangles before and after hidden faces were removed, vertices,
-   shapes, how long each step took and the settings used; `model.noao.nif` is LOD 0 before the lighting bake. Both,
-   and the icon and mesh of the version before (`previous.*`), are for the dashboard's viewer.
-
-### Matching LU Toolbox
-
-| LU Toolbox step (default) | UGC server |
-| --- | --- |
-| Import LXFML: LXFML 4/5, `brickprimitives/lod<n>`, sub-part materials, 0 = the part's first, missing bricks skipped | Same |
-| Import LODs 0, 2 (LOD 1 off, LOD 3 doesn't exist in the client) | Same (`lods=0,2`); a design missing from a level uses the next more detailed one |
-| Import: flex parts (several bones) bent per bone | Not done: flex parts are placed by their first bone |
-| Import: custom normals from the `.g` files | Same |
-| Import: LU palette colors, LDD colors mapped to LU ones, unknown ones black (26) | Same (`color_palette=lu_toolbox`) |
-| Import: random scale for seams (its factor is 0, so none) | Same (none) |
-| Keep UVs off (no UVs; decorations aren't imported) | Same: no UVs, no decorations |
-| Combine Objects on (opaque bricks joined per LOD), Combine Transparent off | Same (`combine_transparent=0`) |
-| Reset Orientation / Correct Orientation (Blender's Z-up) | Equivalent: LDD's Y-up with identity transforms, as the game's own brick models |
-| Correct Colors off (the importer's colors are the palette already) | Same |
-| Apply Color Variation on, 5%, per color amounts (CUSTOM_VARIATION) | Same (`color_variation=5`), stable per model, brick and material |
-| Transparent Opacity 58.82% | Same (`transparent_opacity`) |
-| Vertex color layers Col, Lit, Alpha (1), Glow | One color set: Col times Lit (glow added to Lit); alpha is the opacity |
-| Setup Bake Material (VertexColor / VertexColorTransparent) | Equivalent: white NiMaterialProperty, vertex colors as ambient and diffuse, NiAlphaProperty on transparent shapes |
-| Remove Hidden Faces: Cycles bakes with an overexposed world (VC pre-pass 32 samples, tris to quads, 5 pixels between vertices, 8 samples, threshold 0.01), autoremove, transparent bricks hidden | Not the same: depth renders from 42 directions (`hsr_resolution`), transparent bricks hidden and untouched; faces LU Toolbox keeps because only bounced light reaches them (insides seen through openings, recesses) are removed (see "Hidden faces") |
-| Use Ground Plane off | Same (`hsr_ground_plane=0`) |
-| Split objects over 65536 vertices (divide_mesh, along the longest side, linked parts together) | Same, also keeping each shape under 65535 triangles (the format's limit) |
-| Setup LOD data: SceneNode, NiLODNode per shape name, LOD nodes, near/far by the levels there are, `S01_Opaque_`/`S01_Alpha_` names cut at 60 | Same (`lod_distance_0..3`, `lod_cull`, `shader_opaque`); LU Toolbox's glow, metal and superemissive shader settings are unused by it too; the UGC server's own metal and glow groups are opt in (see below) |
-| Bake Lighting, AO Only: 64 AO samples, distance 5, transparent skipped, glow strength 3 x 2, smooth vertex colors | Same (`ao_samples`, `ao_distance`, `glow_strength`); smoothing averages a vertex's corners, and the occlusion is per vertex already |
-| NifTools export for LU: 20.3.0.9, user version 0 | Same |
-| Physics (`.hkx`) | Intentionally not done: `.hkx` requests answer 404, so the client makes its own |
-| Icon: LOD 0 imported again with its own color corrections (white and black toned down) and no color variation | Different on purpose: the icon is drawn from the generated `.nif` (LOD 0), so it matches the game, variation and baked lighting included; no icon-only color corrections |
-| Icon: Bevel Edges and Subdivide | Not done (the rasterizer draws the bricks as they are) |
-| Icon: principled materials (roughness 0.16), hashed transparency, Cycles | Approximated: world light, camera fill, sun with soft shadow-mapped shadows and a highlight, exposure and contrast, matched to the game's own icons' brightness; no bounced light; transparent bricks sorted and blended |
-| Icon scene BrickBuild / Car: 50 mm lens, camera 53.4 / 19.5 degrees, sun at 21 / 50.3, 128 px, framing 1.03, transparent film | Same framing (`icon_*`); the light is brighter, to match the game's icons |
-| Icon scene Rocket: 35 mm lens, other angles, two suns | Not built in; a preset for the rocket build type can be set in the icon editor |
-
-### Hidden faces
-
-`UgcHsr::RemoveHiddenFaces` (`remove_hidden_faces=1`, default) renders each LOD's opaque mesh from 42 directions around
-the whole model (an icosahedron's corners and edge centres, `UgcRender::VisibleFromAround`), `hsr_resolution` pixels
-square (default 1024), and removes the triangles that show in none of the renders. Faces turned away from a direction
-(by their vertex normals) aren't drawn in it; triangles too small or thin to cover a pixel centre are kept when their
-centre isn't behind what was drawn, so small visible ones stay. `hsr_ground_plane=1` leaves out the directions from
-below. Transparent bricks aren't drawn (they hide nothing) and aren't touched.
-
-It sees what is in direct view from outside the model only: faces that only bounced light reaches (insides seen
-through small openings, deep recesses) are removed, where LU Toolbox's Remove Hidden Faces (a Cycles bake with an
-overexposed world) keeps them. A version that traced LU Toolbox's paths was tried and removed: on the same models it
-took 17 to 100 times as long (for example 45 s instead of 2.6 s for a 140-brick model), too heavy for the server.
+Cars and rockets send their native assemblyPartLOTs directly to COP2. The worker resolves
+the module records and geometry in the effective client. The server shares one result per
+normalized LOT combination. A change to the client assets requires an explicit regeneration.
 
 ### Processing options
 
-Ways of making models to try and compare, none replacing another. The settings pick the defaults; staff can make
-models again with others for that make only (the UGC page's **Make again with…** on a model or on everything, `/api/ugc/reprocess` with `options`,
-`/reprocessproperty [embree|hiprt|embree-gpu] [off|oidn] [native|toolbox-blender]` in game, `UgcServer --make-model
-<file> <folder> [options]`). The choices are written as their names in any order (`UgcProcessOptions` in
-`dCommon/UgcKeys.h`); one left out is the setting's. Options stored by earlier versions still read: `builtin` (the UGC
-server's own ray hierarchies, which Embree replaced) is `embree`, and `toolbox` and `fast` (hidden-face methods) are
-skipped (`toolbox` is not `toolbox-blender`).
+`cop2_backend` accepts `cpu` (default), `auto` and `gpu`. GPU baking requires a Vulkan
+worker and suitable hardware. Icons always render on CPU. `/reprocessproperty cpu` or
+**Make again with** overrides the backend once. Old processing options in history are
+retained. Legacy queued options use the configured backend. No Blender fallback is run.
 
-| Setting | Choices | What it changes |
-|---|---|---|
-| `ray_backend` | `embree` (default), `hiprt`, `embree-gpu` | What traces the occlusion rays of the bake (and the denoised icons', `UgcRays`) |
-| `denoise` | `off` (default), `oidn` | How a model's icon gets its occlusion |
-| `processor` | `native` (default), `toolbox-blender` | What makes a player model's files: the UGC server, or LU Toolbox itself in Blender (below) |
-
-* `embree`: Intel Embree 4 (Apache-2.0), fetched and built with the servers (SSE2, AVX and AVX2 kernels picked by the
-  CPU, its own task scheduler, no TBB), on the worker's thread only; Intel and AMD x86 CPUs. `hiprt`: AMD's HIPRT on
-  AMD and NVIDIA GPUs (below). `embree-gpu`: Embree on Intel GPUs through SYCL (below). They find the same hits but
-  for rounding; the tests compare the GPU backends with Embree (the same nearest triangle for 99.9% of rays, the
-  same distances, occlusion within 0.002 on average), Embree with rays whose hits are known, and the occlusion with
-  what the hierarchies Embree replaced worked out.
-* `oidn`: a model's icon is drawn from `model.noao.nif` (its colors before the occlusion bake) with the occlusion
-  traced per pixel of the supersampled icon (`denoise_samples` rays from each, default 4, 64 per icon pixel; the bake's
-  distance and strength) and denoised with Intel Open Image Denoise 2 (Apache-2.0), guided by the colors and normals,
-  instead of showing the per-vertex bake. The model keeps its baked occlusion: a denoiser only removes noise that
-  differs from pixel to pixel, and the bake is per vertex (checked: OIDN takes white noise from 17% to 0.6% spread and
-  leaves per-vertex blocks as they are), so there is no image of the bake to denoise and it can't use fewer samples.
-  The denoiser works on a thread of its own; its time is counted as the worker's CPU time. Icons drawn again from
-  stored files use the stored `model.noao.nif` the same way.
-
-`hiprt`, `embree-gpu` and `oidn` are optional in the build (CMake options, off by default; without them, or without
-the GPU, the setting falls back to `embree` and `off`, and the UGC server logs why at start; `--make-model` prints it):
-
-* `-DDLU_OIDN=ON`: an installed OIDN 2 is used when CMake finds it, else Intel's release package (Linux x86-64 and
-  Windows, pinned by hash, with its TBB) is downloaded and its libraries copied next to the servers.
-* `-DDLU_HIPRT=ON`: needs HIPRT's headers (`HIPRT_ROOT`, else ROCm's `/opt/rocm/include`); HIPRT's library is loaded
-  when first used, and HIP (AMD) or CUDA (NVIDIA; when the CUDA toolkit is found at build time) by Orochi (MIT,
-  fetched). AMD RDNA 1 or newer or NVIDIA Maxwell or newer; `hiprt_device` picks the GPU (0: the first; restart to
-  change). The trace kernels are compiled from the headers copied next to the servers the first time (a second or
-  two) and kept in `cache/hiprt`. One GPU context for the process, the workers take turns on it; GPU time isn't CPU
-  time, so `max_cpu_percent` doesn't hold it back. A GPU wants many rays at once, so the occlusion rays go in batches.
-* `-DDLU_EMBREE_SYCL=ON`: Intel Arc and Xe GPUs (Xe-HPG and newer, with Intel's GPU compute runtime) through Embree's
-  SYCL support. Needs a SYCL compiler at build time: Intel oneAPI DPC++ (`icpx`, found through `ONEAPI_ROOT` or the
-  path) or the open source DPC++ (`clang++`, `DPCPP_ROOT`), or `DLU_SYCL_CXX` set to one. `dUgcServer/EmbreeSycl` is
-  built by it as a project of its own (Embree 4.4 with SYCL, linked in statically and bound inside, and the GPU
-  kernels) into `libdlu_embree_sycl` next to the servers, which the UGC server loads the first time it is asked for;
-  nothing else is built by the SYCL compiler, and the servers don't link oneAPI. At run time it needs the SYCL runtime
-  (oneAPI's `libsycl`, or the one of the open source DPC++ it was built with). The kernels are compiled for the GPU found
-  when first used. `embree_gpu_device` picks the GPU (0: the first Embree supports; restart to change). The same way as
-  hiprt: one GPU for the process, the workers take turns, the occlusion rays in batches.
-
-Every make records what made it: `stats.json` (`settings.rays`, `denoise`, after fallbacks), `ugc.made_options` and a
-row in `ugc_process_runs` with its times. The UGC page shows each model's in the List view's Options column (and what
-its next make will use), and **Processing options compared** averages per combination: makes, models, time, CPU,
-hidden faces', occlusion's and icon's time, bricks and share of triangles removed (`GET /api/ugc/options`). Compare
-combinations on the same models (Make again on a set of models with each); the averages mix whatever models each was
-used on. A native make is recorded as before (`embree off`: the processor isn't named), a Toolbox make as
-`toolbox-blender`.
-
-### LU Toolbox in Blender (`processor=toolbox-blender`)
-
-A way to compare with LU Toolbox exactly: the model is made by LU Toolbox itself, running in a headless Blender, not by
-a re-implementation of it. Blender, LU Toolbox, the niftools add-on and LU-Toolbox-Standalone stay external programs
-that the UGC server starts; nothing of them is built into or linked with the servers. Only player models: cars and
-rockets are made natively whatever the option.
-
-How a model is made (`UgcJobs::ProcessModelToolbox`, `dUgcServer/Toolbox/`):
-
-1. The worker thread writes the model's LXFML into `toolbox_work_dir` and hands it to the Blender worker, which runs
-   LU-Toolbox-Standalone's `lu_batch_driver.py` steps (its functions, imported, not copied): LU Toolbox's importer with
-   the LODs in `lods`, **Process Model** (its defaults: colors, color variation, Remove Hidden Faces by its Cycles
-   bakes, LOD setup), **Bake Lighting**, and the niftools `.nif` export for LEGO Universe. Each model starts from a
-   fresh Blender scene (factory settings read again, about 0.1 s).
-2. The `.nif` is read back with `NifFile` (every LOD) to check it and count its triangles; the triangles before are the
-   bricks' own meshes built from the same files (as native). `model.nif` is written with its downloads as a native one.
-3. The icon is drawn from LU Toolbox's `.nif` by the UGC server's icon renderer (not denoised: there is no `.nif`
-   before the bake, so no `model.noao.nif` either). LU-Toolbox-UGC-Render (the icon add-on) isn't used: it needs
-   Blender's user interface (no `-b`), so a display, which a server doesn't have.
-4. `stats.json` has `settings.processor` `toolbox-blender`, the Blender, LU Toolbox and niftools versions and device,
-   and LU Toolbox's steps' times in `ms`: `build` (import), `hiddenSurfaces` (all of Process Model), `ambientOcclusion`
-   (Bake Lighting), `export`, `reset`, `icon`, `waited` (for Blender), `blenderCpu`, `total`. So the comparison table's
-   Hidden faces and Occlusion columns are Process Model and Bake Lighting for these rows.
-
-The Blender worker (`UgcToolbox::Worker`, `dlu_toolbox_worker.py` copied next to the servers into `ugc-toolbox/`) is
-started when the first Toolbox model comes and stays up, making one model after another; the UGC workers take turns on
-it (one model at a time). It talks JSON lines over its stdin and its original stdout (`UgcToolboxProtocol`; everything
-Blender and the add-ons print goes to `toolbox_work_dir/blender.log`). It is started again after it crashes (the model
-fails with the reason and the log's last lines, and is tried again like any failed model), after a model takes longer
-than `toolbox_timeout_seconds`, after 100 models, and when its settings change. Three failed starts in a row: no new
-start for 10 minutes. It runs at `worker_nice`, with `toolbox_threads` threads, and its CPU time counts as the worker's
-(the make's CPU time, and `max_cpu_percent`: the waiting worker pauses Blender with SIGSTOP while the budget is
-overdrawn). `pause_hours` and draining hold it as any job (no new models start). It stops with the UGC server (and is
-killed if the server dies). `/status` has `toolbox`: running, pid, models, starts, versions, last error and why it
-can't be used.
-
-When `toolbox-blender` is asked for (the setting or one make's options) and can't be used — a setting or program
-missing (`UgcToolbox::Problem`), or Windows (not supported yet) — the model is made natively: the UGC server logs why
-at start (and when it changes) and for each such make, the make's note says so, and it is recorded as native.
-
-| Setting (`ugcconfig.ini`, dashboard: UGC) | Default | |
-|---|---|---|
-| `processor` | `native` | `toolbox-blender` makes every model with LU Toolbox |
-| `toolbox_blender` | (none) | The Blender executable |
-| `toolbox_standalone_dir` | (none) | LU-Toolbox-Standalone (the folder with `lu_batch_driver.py`) |
-| `toolbox_scripts_dir` | (none) | A Blender scripts folder whose `addons/` has `lu_toolbox` and `io_scene_niftools` (passed as `BLENDER_USER_SCRIPTS`); empty: the add-ons installed in Blender's own user folder |
-| `toolbox_brickdb_dir` | `toolbox-brickdb` | LU Toolbox's brick folder. Made from the client the first time: `brickdb.zip` unpacked into it and `brickprimitives/` linked file by file. Given the client's `res` folder itself, LU Toolbox unpacks `brickdb.zip` into it, which this avoids |
-| `toolbox_work_dir` | `toolbox-work` | The model being made and `blender.log` |
-| `toolbox_device` | `cpu` | Cycles' device for LU Toolbox's bakes: `cpu`, `cuda`, `optix`, `hip`, `auto` (Blender's preferences) |
-| `toolbox_threads` | 4 | Blender's `-t` |
-| `toolbox_timeout_seconds` | 1800 | A model taking longer fails and Blender is started again |
-
-Relative paths are next to the server binaries. `UgcServer --make-model <file> <folder> toolbox-blender` makes one model
-with it (Blender started for it and stopped after).
-
-#### Setting it up
-
-1. Blender 3.1 (what LU Toolbox 2.x and LU-Toolbox-Standalone are made for): the portable Linux build
-   (`blender-3.1.2-linux-x64.tar.xz` from Blender's release archive) unpacked anywhere; point `toolbox_blender` at its
-   `blender`.
-2. A scripts folder with `addons/lu_toolbox` (LU Toolbox) and `addons/io_scene_niftools` (the niftools add-on, v0.1.1,
-   the first with LEGO Universe export), and `toolbox_scripts_dir` pointing at it.
-3. LU-Toolbox-Standalone, and `toolbox_standalone_dir` pointing at it.
-4. `processor=toolbox-blender`, or `toolbox-blender` in Make again's options for some models.
-
-niftools v0.1.1 (the release with LEGO Universe export) doesn't write LU Toolbox's models as they are; three changes
-are needed, all in `modules/nif_export/` (checked with Blender 3.1.2 and 5.2.1, by reading the `.nif`s back):
-
-* `geometry/mesh/__init__.py`, `set_ni_geom_data`: reset the `uv_sets` field whether or not there are UVs (without,
-  every model without UV maps fails with `Validation failed on NiTriShapeData.uv_sets`).
-* the same file, where `n_tris = len(b_mesh.loop_triangles)`: call `b_mesh.calc_loop_triangles()` first when it's empty
-  (Blender before 3.6 doesn't fill it on its own: the `.nif` is written with no triangles at all).
-* `types.py`, `create_ninode`: use the object's `"type"` custom property as the node type when it names one (LU
-  Toolbox makes its `NiLODNode`s that way, as niftools read them before v0.1; the node type property has only NiNode
-  and BSFadeNode, so without it the `.nif` has plain nodes and every LOD is drawn at once).
-
-Blender 5.2 (Python 3.14) works too, with more changes in both add-ons, and gives somewhat different results (the
-bakes are Cycles', which changed): LU Toolbox's `calc_normals_split`/`use_auto_smooth` (gone in 4.1) and
-`bpy.ops.object.bake(context_override)` (context dicts gone in 4.0: `context.temp_override`); niftools'
-`calc_normals_split`, `Object.face_maps` (gone in 4.0) and its updater's `cls.__dict__['__annotations__']` (Python
-3.14 makes annotations lazy).
-
-#### How it compares
-
-Measured with `--make-model` on five player models (Blender 3.1.2 on the CPU, `toolbox_threads=6`, nice 10; a Blender
-started per make, about 1 s of the Toolbox time):
-
-| Bricks | Native | Toolbox (Blender CPU) | Triangles before | Native after | Toolbox after |
-|---|---|---|---|---|---|
-| 12 | 0.9 s | 9.2 s (26 s) | 12344 | 6992 | 7355 |
-| 40 | 4.7 s | 11.9 s (41 s) | 11808 | 2491 | 3712 |
-| 110 | 3.9 s | 33.1 s (143 s) | 53264 | 2655 | 2733 |
-| 300 | 2.5 s | 104.7 s (213 s) | 75344 | 22378 | 25979 |
-| 600 (72000 transparent) | 5.9 s | 112 s (124 s) | 48800 opaque | 47771 | 47788 |
-
-Most of the Toolbox's time is Process Model (its Cycles bakes for hidden faces: 29 s of the 110-brick model's 33 s,
-67 s of the 300-brick one's 105 s); the export grows with the shapes (38 s for the 600-brick model's 401 transparent
-shapes). Blender's start is about 1 s and each model's fresh scene 0.1 s, so the warm worker saves little per model;
-its reason is the add-ons' setup and the brick folder. LU Toolbox keeps more faces (those only bounced light reaches,
-see Hidden faces): 0 to 49% more triangles after. The baked colors are close: the average vertex color of each model's
-most detailed level is within about 10% of the native one (the Toolbox's slightly darker).
-
-LU Toolbox's `.nif` (as niftools writes it) has the root `SceneNode_Collection.001` turned 90 degrees about X, the
-`NiLODNode`s turned back and each shape turned again (Blender's Z up); the UGC server's own models have no turns. The
-client never sees the root's turn: its render component puts the object's own position and rotation on the root node
-it loads, over the stored ones (its scale stays). `NifFile` does the same (a root's rotation and translation are left
-out), so the `NiLODNode`'s and the shapes' turns cancel and the model stands up in its icon and the dashboard's views.
-The game's own `.nif`s all have roots that aren't turned or moved, so they read as before.
-
-### Metal and glow (on by default, not how live looked)
-
-Live's models, LU Toolbox's exports and the client's own builder (`LUNifBuilder_BK`, which writes only `S01_Opaque`
-and `S01_Alpha`) all draw every brick with the LEGO shader, so metal colors look like grey plastic, glowing colors
-like bright plastic and glitter like plain transparent plastic. The UGC server gives them the client's metal,
-emissive and animated UV shaders by default. Set the four shader ids to 0 (and `satin_colors` to `none`) for live's
-look: off writes exactly the files it wrote before these settings existed (the same bytes, tested).
-
-How the client picks the shader (checked in the 1.10.64 client; Ghidra bookmarks under "UGCShaders"): player models
-(LOT 14, and 6662) have RenderComponent shader 100, mapShaders "Multishader" (gameValue 9999). For a downloaded model
-`LWOBaseRenderComponent::WrapMultishaderNodes` wraps each `NiLODNode` (or bare `NiGeometry`) of the
-.nif, and `AddObjectToRenderPipe` reads the wrapped node's name with `sscanf("S%d")` (else `"_S%d"`
-after the first `_S`): the number is a mapShaders id, and its gameValue is the shader. A gameValue outside 3..108
-falls back to 5 (LEGO) and logs "Multishaded node ... malformed name". There is one shader per `NiLODNode`, shared by
-all of its levels, so each look needs a group of its own.
-
-| Setting (`ugcconfig.ini`, dashboard: UGC models) | Default | What it writes |
-| --- | --- | --- |
-| `shader_metal` | 88 | `S<id>_Metal_Model` for metal colors: 88 is Polished Metal (gameValue 98). The client loads `textures/metal/metal_reflection_polished.dds` itself and tints it by the vertex color (`Metallic.fx`, `Technique_Lighting_PolishedMetal_VertColor`). |
-| `shader_brushed` | 89 | `S<id>_Brushed_Model` for brushed steel colors: 89 is Brushed Steel (gameValue 99; it loads `metal_reflection_brushed.dds` and `_noise.dds`, the noise in object space). The textures are registered by the client (`RegisterBrushedSteelTextures`) as global shader textures 6 and 7, so the .nif needs none. The client's Materials.xml has no brushed types, so this needs `brushed_colors` or a Materials.xml that names them. |
-| `shader_glow` | 46 | `S<id>_Glow_Model` for opaque glowing colors: 46 is LEGO-Emissive (gameValue 53), which draws `lerp(lit, vertex color, vertex alpha * material emissive red)`, opaque. |
-| `glow_emissive` | 1 | The glow shapes' `NiMaterialProperty` emissive (grey): how far the shader goes from lit to the plain color. |
-| `metal_material_types` | `shinySteel` | Materials.xml `MaterialType`s that are metal (empty: the default; `none`: none). |
-| `brushed_material_types` | `brushedSteel,matteSteel` | Materials.xml `MaterialType`s that are brushed steel. |
-| `brushed_colors` | 298,300,1002,1004 (the drum lacquered colors) | LEGO color ids that are brushed steel whatever their type; they win over the metal and glow colors. Empty: the default; `none`: no colors. |
-| `shader_glitter` | 21 | `S<id>_Glitter_Model` (opaque) and `S<id>_GlitterAlpha_Model` (transparent) for glitter colors: 21 is LEGO-AnimUV (gameValue 30), see Glitter below. |
-| `glitter_material_types` | `glitter` | Materials.xml `MaterialType`s that are glitter. |
-| `glitter_colors` | 114,117 | LEGO color ids that are glitter whatever their type (as `brushed_colors`). The default: the two colors LEGO's own color data (Studio's color categories, "Glitter Colors") files as glitter that the client's Materials.xml types `shinyPlastic` (114 Tr. Medium Reddish-Violet w. Glitter, 117 Transparent Glitter). |
-| `glitter_size` | 1.6 | The glitter texture's tile, in model units (a stud is 0.8): with `glitter_density`, the flecks' spacing. |
-| `glitter_density` | 80 | Flecks in one tile. |
-| `glitter_fleck_size` | 0.05 | A fleck's diameter in model units (LDD units are centimetres: half a millimetre, about LEGO's glitter). |
-| `glitter_fleck_opacity` | 80 | Percent: how white the brightest flecks are over the brick's color; most are dimmer. |
-| `shader_glitter_sparkle` | 79 | `S<id>_GlitterSparkle_Model`, the glitter bricks' sparkles (only with `shader_glitter`): 79 is Distortion Directional (Ocean) (gameValue 89), whose layers the client moves on its own; 0: no sparkles. See Glitter below. |
-| `glitter_sparkle_size` | 0.1 | A sparkle's diameter in model units. |
-| `glitter_sparkle_amount` | 5 | Percent of each moving layer covered by sparkles (about its square's share of a brick sparkles at once). |
-| `glitter_speed` | 1 | How fast sparkles flash and go out (0.1 to 4; 1: about half a second each): the sparkle tile is 75 sparkle sizes times it. It used to be how fast the flecks drift, which never showed in game. |
-| `glitter_sparkle_tint` | 30 | Percent of the brick's color the sparkles take (0: white). |
-| `glitter_sparkle_brightness` | 100 | Percent: the sparkles' vertex color. |
-| `glitter_random` | 1 | Each glitter brick its own fleck pattern (turned and moved by the brick); 0: the same pattern on every brick. |
-| `satin_colors` | 360,362,363,364,365,366,367,376 | Satin (opal) colors, see Satin below. The default: LEGO's color data's "Satin Colors" category (the Transparent ... Opal colors). Empty: the default; `none`: off. |
-| `satin_opacity` | 75 | Percent: the vertex alpha of transparent satin bricks, instead of `transparent_opacity` or the Materials.xml alpha. |
-| `satin_whiten` | 20 | Percent: how far satin colors are moved towards white (in linear RGB, after the color variation). |
-
-Which color has which look is data, not a list in the code (`UgcModel::LookOf`): glow is LU Toolbox's glow table
-(`UgcPalette::Glow`: 50, 294, 329, 9000-9027), metal is the Materials.xml types above (the clients checked have 8 or
-14 `shinySteel` colors, and 1 or 3 `glitter` ones: 129, 341, 351), glitter is the `glitter` type plus
-`glitter_colors`. LU Toolbox's metallic table only colors bricks, it gives no look: most of it is `shinyPlastic` in the
-client's Materials.xml (131, the grey of many baseplates, is plastic in the client's brick colors too), and it put
-whole baseplates in `S88_Metal_Model`. Pearl stays plastic (the client has no shader for it).
-Only opaque bricks get metal and glow: a transparent glowing color (294 with the brick database palette, alpha 150)
-stays in `S01_Alpha_Model`. Transparent bricks can be glitter (every glitter color the clients have is transparent:
-341 and 351 have alpha 150, 129 is in `transparent_colors`).
-
-What is written with a group on: per LOD, the opaque bricks are split by look before being divided at 65535 vertices,
-and the .nif gets, in order, `S01_Opaque_Model`, `S88_Metal_Model`, `S89_Brushed_Model`, `S46_Glow_Model`,
-`S21_Glitter_Model`, `S01_Alpha_Model` and `S21_GlitterAlpha_Model` (transparent glitter bricks, one shape per brick
-like the other transparent ones, or one with `combine_transparent`), each only when it has triangles, and each with every LOD level (an empty `LOD_<n>` node where it has
-none there), like the plastic groups. Metal shapes are like plastic ones (white material, no textures, the brick color
-as vertex color with the lighting baked in). Glow shapes get a material of their own with emissive `glow_emissive`,
-vertex alpha 1 (the shader's mask) and their plain color, not the baked one: the shader lights them itself, and the
-glow added by the bake would glow twice. `stats.json` lists each LOD's triangles per group. `model.noao.nif` has the
-same groups.
-
-Turning a setting on or off changes only models made afterwards: the ones made already keep their look until they are
-made again, with the UGC page's **Make everything again** (or Reprocess on one model); nothing is remade on its own.
-
-The icon renderer and the dashboard know the groups: the icon reads each shape's tag back (the settings' ids and the
-client's 88, 89 and 46) and draws glow at its plain color (by `glow_emissive`, unlit) and metal with a dimmed diffuse
-light, a sky over dark ground reflection tinted by its color and a sun highlight (sharp for polished, broad for
-brushed). This is an approximation of the game's environment maps. `NifFile::ShaderLookFor` gives 98 `REFLECTIVE`,
-99 `REFLECTIVE | BRUSHED` and 53 `EMISSIVE`; the UGC page's 3D view gets each mesh's look (`/api/ugc/mesh`, "look")
-and draws metal as the game does, its color kept (part metal: metalness 0.5 polished, 0.4 brushed, with a stronger
-reflection of the view's environment; a metalness of 1 in the view's dim room was nearly black) and glow unlit, under
-a sun and a sky over ground fill so no side of a model is black, and the zone views draw
-LEGO-Emissive objects going to their vertex color by its alpha (metal there stays lit like the rest).
-
-#### Glitter
-
-Glitter is two layers: still flecks in the brick (LEGO-AnimUV) and sparkles over it that flash and go out
-(Distortion Directional). The client has no glitter shader, and nothing in a placed model's .nif can move:
-
-**Why a placed model never animates** (checked in the 1.10.64 client; Ghidra comments at the addresses). Player models
-(LOT 14) have `RenderComponentWrapper` 9845 (`animations\pets\weeble\weeblewobble.kfm`), so
-`ObjectLoader2::LoadRenderComponent` always makes them an `LWOSkinnedRenderComponent` with the UGC .nif as
-the wrapped node. Its per-frame `Run` calls `NiAVObject::Update` (the only update of the object's scene
-graph, and of its property controllers) only when the position changed or `ShouldAnimate` is true, which
-needs `animationEnabled`. `LWOModelBehaviorComponent::EnableAnimation` (on render ready and whenever the
-serialized model type changes) sends `SetAnimationEnabled(modelType != 2)`, and every placed property model is
-modelType 2 (`ModelComponent::Serialize` writes 2, as live did). So an `NiTextureTransformController` in the file
-never runs, whatever the node flags (`LWOBaseRenderComponent::Run`'s selective update check is not used for these
-objects). Glitter made with texture controllers (and root flags 0x102) before this was still in game.
-
-What does move on its own are shader globals that a shader class's own `Run` sets every frame for all its objects:
-Distortion Directional (Ocean) (mapShaders 79, gameValue 89, class at vtable, `Run`) adds
-`dt/4/6`, `dt/4/12` and `dt/4/18` to the U of `g_vDirectionalMotionLayer1..3` every frame (wrapping at 1; the V of
-layers 2 and 3 swing back and forth), which its vertex shader adds to the layers' UVs (`Ocean.fx`
-`Technique_Ocean_Distort_Directional_2Layers`: `uv * 0.75 + layer1`, `uv + layer2`; `_3Layers`: `uv * 0.5`, `* 0.75`,
-`* 1`; the class's constructor names the 2-layer technique twice and the 3-layer one once among its six
-technique slots, which the graphics settings pick between). Its pixel shader averages the layers' texels (each later layer's
-UV moved by `(earlier texel's rg) * 0.2 - 0.5`), multiplied by `(N.L * sun + ambient) * vertex color`; alpha =
-average alpha * vertex alpha * fade. The game's own pond ripples use it the same way
-(`S79__pond_ripplesShape`, `mesh/env/env_won_gnar_croc_pondfx.nif`).
-
-**Flecks.** LEGO-AnimUV (mapShaders 21, gameValue 30, `LEGOPPLighting.fx` and its `_low`, `_noenv`,
-`_noenv_nospec` versions) is the LEGO lighting with the UVs multiplied by `TEXTRANSFORMBASE` (the base map's texture
-transform) in the vertex shader. A shape with vertex colors and a base texture gets
-`Technique_LEGOPPLightingVertColorTextured_AnimUV` (technique names set up), whose pixel shader
-(`LEGOPPLighting_PS_VertColorTextured`) is `lerp(vertex color, texture rgb, texture alpha)`, then the LEGO lighting
-(`LEGOPP_PixelCommon4`), alpha = vertex alpha times the fade. So a white texture with flecks in its alpha puts white
-flecks on a brick that is otherwise lit as plastic. What a glitter shape has, beside what plastic shapes have (white
-material, alpha, specular, vertex colors):
-
-- A UV set: each vertex's position on the axis plane its normal faces most, divided by `glitter_size`
-  (`UgcGlitter::Uv`), so the flecks are as dense on every brick and every side, then turned by an angle and moved by
-  an offset under a tile that the brick picks for each plane (`glitter_random`, on by default): each brick's number
-  (`UgcGlitter::BrickSeed`, from the model's id and the brick's index, kept per vertex in `Mesh::brickSeeds`), so
-  no two bricks have the same pattern, every LOD of a brick has its own, and a model made again gets the same. The
-  icon draws the flecks on the UVs the .nif has (`Mesh::uvs`, read back by `UgcModel::FromNif`).
-- An `NiTexturingProperty` (one per file, shared by both glitter groups): apply mode decal (fixed function would do
-  what the shader does), 9 slots, the base map only: wrap S and T, trilinear, UV set 0, a texture transform
-  (translation 0, scale 1, Maya method, center 0.5). No controllers.
-- Its source, stored in the file as the client's own stored textures (`res/mesh/env/env_ag_ocean-maelstrom.nif`):
-  `NiSourceTexture` (use external 0, name `ugc_glitter.dds`, pixel layout 6, mipmaps 2, alpha 3, static, persist
-  render data) and `NiPersistentSrcTextureRendererData`: RGBA 32 bit, channels blue, green, red, alpha, platform DX9, square with
-  every mipmap down to 1 (128 at the defaults; the power of two up to 512 that keeps a fleck 3 pixels wide,
-  `Params::TextureSize`). RGB is white; the alpha is `glitter_density` flat flakes (`UgcGlitter::FleckAlpha`): 0.7 to
-  1.3 times `glitter_fleck_size` across with a pixel's worth of edge, each as bright as its facet happens to catch the
-  light (0.3 to 1 of `glitter_fleck_opacity`, weighted towards dim: LEGO's glitter bricks show many faint flecks and
-  a few bright ones), at places from a fixed seed, wrapping at the edges; each mipmap the 2x2 mean of the one above.
-
-Transparent glitter: every UGC shape has the same `NiAlphaProperty` (blend source alpha over one minus source alpha)
-and transparent bricks are transparent by their vertex alpha; the LEGO-AnimUV techniques declare
-`UsesNiRenderState = true` and their pixel shader outputs the vertex alpha, the same as the LEGO shader's that
-`S01_Alpha_Model` is drawn with, so transparent glitter gets a group of its own.
-
-**Sparkles** (`shader_glitter_sparkle`, 79; 0: none; only with `shader_glitter` on). A group
-`S79_GlitterSparkle_Model` after all the others, with every LOD, whose shapes are the glitter bricks' pieces (opaque
-and transparent) again:
-
-- Lifted off the brick along the normals by 0.005 (`UgcGlitter::SPARKLE_LIFT`), so they are in front of its surface:
-  a transparent brick, drawn later in the blended phase, doesn't cover them, and they don't fight it for the depth.
-- Vertex colors: white taking `glitter_sparkle_tint` percent of the brick's color, times `glitter_sparkle_brightness`,
-  alpha 1 (`UgcGlitter::SparkleColor`).
-- UVs as the flecks' but on the sparkle tile and placed apart from them (`UgcGlitter::eLayer::SPARKLES`).
-- Material white, alpha 1. An `NiAlphaProperty` with the test bit (flags 0x1A00: test, GREATEREQUAL; threshold 127):
-  `ShaderCommon::GetAlphaFlags` puts a shape whose alpha property has the test bit in the alpha test
-  phase, whose states (`ShaderCommon__SetupPhaseRenderStates`) are blending off, alpha test GREATEREQUAL
-  0x7f, depth test and write.
-- An `NiTexturingProperty`: the base map only, wrapping, trilinear, no texture transform (as the pond ripples), its
-  source `ugc_sparkle.dds` stored like the flecks'. Its alpha (`UgcGlitter::SparkleAlpha`): flat sparkles of
-  `glitter_sparkle_size` at 230, covering `glitter_sparkle_amount` percent. Averaged over 2 layers one sparkle alone
-  is 115 and over 3 it is 77, under the test's 127; two sparkles meeting are 230 or 153. So a sparkle shows only where
-  two moving layers' sparkles cross: it appears, grows, shrinks and goes out as the layers slide past each other at
-  different speeds. The first two mipmaps take the brightest of each 2x2 (the sparkles keep their alpha a little
-  further away), the rest the mean.
-- The sparkle tile (`UgcGlitter::Params::SparkleTile`) is `75 * glitter_sparkle_size * glitter_speed` model units: the
-  layers move a fixed share of a tile a second, so a bigger tile crosses sparkles faster; at speed 1 each flash lasts
-  about half a second. The texture is the power of two (128 to 1024) that keeps a sparkle 3 pixels wide (256 at the
-  defaults).
-
-The icon draws the flecks where they are (the same texture and the .nif's UVs, before the light; `glitter_size` and
-`glitter_density`), opaque and transparent, and leaves the sparkles out (`Shaders::OverlayTags`: alpha tested shapes
-tagged `shader_glitter_sparkle` or 79). The UGC page's 3D view marks glitter meshes (`/api/ugc/mesh`: look
-`GLITTER` 512, a mesh with a stored texture in a group tagged `shader_glitter` or 21) and draws flecks on their UVs,
-and marks the sparkles (look `SPARKLE` 1024, alpha tested and tagged `shader_glitter_sparkle` or 79), which it draws
-flashing on theirs as the client does (`addGlitter` in `static/js/scenery-core.js`: two layers of sparkles in cells,
-one at three quarters the scale sliding a tile in 24 s, the other a tile in 48 s, shown where both have one). The
-LXFML views (the UGC page's second view, the property and zone views) draw flecks and sparkles on the glitter colors
-from their positions, by `window.LDD_GLITTER` (`/api/bricks/materials.js`: the glitter colors and every glitter
-setting as they are now, not cached): a live preview of the settings without making the model again (a brick's own
-placement, `glitter_random`, is only in the made model).
-
-#### Satin
-
-The client has no satin shader either: Clear Plastic (mapShaders 3) has no vertex color, so it can't show a colored
-satin. Satin bricks stay in `S01_Alpha_Model` and are made to look satin when their colors are made: a transparent
-brick of a `satin_colors` color gets `satin_opacity` as its vertex alpha, and its color (any brick's) is moved
-`satin_whiten` percent towards white, milky. These colors are only in a client whose Materials.xml has them (the
-opal colors, 360 to 376, are not in the 1.10.64 client's).
-
-Modular builds (`ugc_modular_build` rows, `ldf_config` like `1:4713+1:4714+1:4715`):
-
-1. Each module LOT's `ModuleComponent` (component type 28) gives its part code and build
-   type; the build type's `ModularBuildComponent.xml` gives the topology (root part, and which part connects to which
-   named location) and `Placement/AdditionalModelRotation`.
-2. Each module's mesh is its render asset (`RenderComponent.render_asset`, the NIF the client assembles in game).
-   The modules have no textures: none of the 399 render assets of the client's `ModuleComponent` LOTs (1.10.64) has
-   an `NiSourceTexture` or `NiTexturingProperty`; their look is their vertex colors and `NiMaterialProperty`, which
-   the icon draws (the client's own module icons, `textures/ui/rebuilding/`, show the same colors). A
-   connection places the connecting part so its node with the location's name (when it has one) sits on the parent
-   part's node of that name, or its origin on that node; `ModuleComponent.xml`'s `connection` translation is used when
-   the parent's NIF has no such node. (Module LXFMLs in `res/BrickModels` exist for only some modules and are
-   authored in different spaces, so they aren't used.)
-3. The assembled mesh gets an icon like a model's (with the build type's preset and the combination's own values). No
-   mesh is stored: the client assembles modular builds itself. For the dashboard's icon editor the assembled mesh is
-   made on request (`/admin/assembly`, below).
-
-Cars and rockets are put together from a fixed set of modules, so the icon is made once per combination of modules
-and shared by every build of it. A build's combination is its `ldf_config`'s LOTs sorted (`UgcModularKey::Normalize`,
-e.g. `4713-4714-4715`: each LOT belongs to one slot of one build type), stored under an id hashed from it. A build whose
-combination is made already is marked made right away; builds of a combination being made wait for it and all get its
-outcome. The client's downloads stay per blueprint id: the server looks up the build's combination and serves the
-shared files. `combo.json` in the combination's folder says its LOTs and build type.
+The icon editor layers defaults, a type preset and a model or combination override.
+With no custom values the pinned COP2 type camera and lighting apply. The editor uses
+the established dashboard camera and lighting controls for custom values. Previews are
+temporary and never replace published assets. Use **Draw all icons of this type again**
+to update existing icons after changing a preset. A model redraw reads its stored NIF.
 
 ## Storage
 
@@ -623,7 +143,7 @@ Files live under `ugc_output_dir` (default `ugc` next to the server binaries):
 ```
 ugc/models/<id % 1000>/<id>/model.nif.gz, model.nif.checksum, model.nif.sd0, icon.dds.gz, icon.dds.checksum,
                               icon.dds.sd0, icon.png, model.noao.nif.gz, stats.json, previous.icon.png,
-                              previous.model.nif.gz, previous.stats.json
+                              previous.model.nif.gz, previous.model.noao.nif.gz, previous.stats.json
 ugc/modular/<combination id % 1000>/<combination id>/icon.dds.gz, icon.dds.checksum, icon.dds.sd0, icon.png, combo.json
 ugc/.checksums-stored
 ```
@@ -844,7 +364,7 @@ No master messages are needed for any of it.
 
 ### Queue on property save (`queue_on_property_save`)
 
-Off by default. On, the UGC server only takes pending models with `ugc.queued = 1` (mysql 104 / sqlite 87), so a
+Enabled by default. The UGC server only takes pending models with `ugc.queued = 1` (mysql 104 / sqlite 87), so a
 server that turns the UGC server on with years of never-made models doesn't queue them all at once. `queued` is set by
 `InsertNewUgcModel` and `UpdateUgcModelData` (a Brick By Brick save), by every reset (`ResetUgcModelProcessing`,
 `ResetPropertyUgcModelProcessing`: the dashboard's Make again, `/reprocessproperty`), and for every model placed on a
@@ -862,43 +382,28 @@ the waiting models that aren't queued apart. Turning it off makes every waiting 
 * Deleting the row is enough when a model is deleted; its files are left until the storage cap removes them.
 * The same holds for `ugc_modular_build` (`InsertUgcBuild` rows start at 0; `ResetModularBuildProcessing`).
 
-## Threads
+## Threads and budgets
 
-The main thread owns RakNet (the master link), mongoose (HTTP) and the database. `worker_threads` (default: half the
-CPUs) workers do only pure work: parse LXFML, build and write meshes and icons, compress files. They get their input
-(LXFML text, module data) from the main thread and hand results back through a queue the main thread drains, which
-then updates the database (including the files' checksums, parsed by the worker from the `.checksum` it wrote).
-Brick geometry and materials are loaded once and shared read-only (the cache has its own lock). The start-up backfill
-of old items' `.sd0` icons and checksums and of builds' combination ids runs on the main thread, a few items per tick.
+The main UGC thread owns the database, HTTP and RakNet. Each worker runs a separate COP2
+process without a shell. A job writes into a private scratch folder. The worker checks the
+report and files and stages downloads. Before publishing, the main thread transactionally
+claims the exact saved blob, attempt and requested backend. Concurrent saves and deletes
+invalidate checksums. Superseded output is discarded. Database and filesystem commits
+are separate operations. If a host crashes between them, reprocess affected rows.
 
-## CPU and memory
-
-Settings in `ugcconfig.ini` (and the dashboard's settings page), picked up while running when the config is reloaded:
-
-* `worker_threads` (restart): how many models are made at once.
-* `max_cpu_percent`: the workers together average at most this share of all CPU cores. The long loops (the renders
-  for hidden faces, the occlusion rays, icons) account each thread's CPU time every few milliseconds against a budget
-  that fills at that rate and sleep while it's overdrawn (UgcThrottle), so it holds for long jobs too and whatever
-  `worker_threads` is. Short bursts (a quarter second) aren't slowed. 0: no limit.
-* `worker_nice`: the workers' Linux scheduling priority (0 normal to 19), so the game servers go first.
-* `max_memory_mb`: each job's memory is estimated from its brick count before it starts (the renders' buffers plus
-  about 40 KB per brick per LOD); a job waits while the running ones and it together would be over the limit, and one
-  bigger than the limit alone runs when nothing else does. 0: no limit. After each job the workers give freed memory
-  back to the system.
-* `max_model_bricks`: models with more bricks fail with "the model has N bricks, more than max_model_bricks (M)". 0: no
-  limit.
-* `pause_hours`: local hours in which no new jobs start, e.g. `18-23` or `22-6` (running ones finish).
-
-`/status` reports the process's CPU use (percent of one core, and the core count), resident memory, the running jobs'
-estimated memory and how often a job waited for memory, whether the workers were throttled in the last 5 seconds and
-for how long in all, whether it is paused, and the limits. The traffic report (Diagnostics page) carries the gauges
-`cpu_percent`, `memory_mb`, `job_memory_mb` and `throttled` besides the workers' ones.
-
-Measured on a 16 core machine with 4 workers working through 15 items (models of 100 to 1500 bricks and cars): with
-no limit the process used about 400% of one core (all 4 workers) and finished in about 27 seconds; with
-`max_cpu_percent=12` (1.92 cores) it stayed at 190-195% in every 3 second sample through the backlog (one sample at
-227% while a job finished) and finished in about 45 seconds. With `max_memory_mb=400` the running jobs' estimates
-stayed under 375 MB (two jobs waited for memory) and the process peaked at 283 MB resident, back to 55 MB when idle.
+* `worker_threads=1` sets the concurrent job count. `cop2_threads=2` limits threads per job.
+* `max_cpu_percent=25` budgets a share of total CPU. Windows uses per-process Job Objects
+  and Linux samples child CPU time against the shared budget. Short bursts are possible.
+  `worker_nice=10` sets Linux worker priority. Windows uses below-normal child priority.
+* `max_memory_mb=0` disables the memory limit. A nonzero value gates estimated concurrent
+  memory and divides the hard child budget by the worker count. Linux limits virtual
+  address space, which can exceed resident memory substantially. Test this with the intended backend.
+* `cop2_timeout_seconds=300` bounds each invocation. `max_attempts=3` bounds retries.
+  Limits on model parts and ray count default to zero (no additional limit).
+  See `max_model_bricks`, `cop2_max_rays`, `pause_hours` and `poll_batch`.
+* `cop2_samples=64` sets icon samples per pixel. `cop2_super_emissive=1` enables the optional glow bake.
+* The queue only considers saved or explicitly queued rows by default. Keep the worker
+  disabled until the offline check passes. Use a fresh output directory for the first trial.
 
 ## HTTP
 
@@ -925,11 +430,11 @@ files are what every player on a property sees anyway):
   made); delete is described under Storage.
 * `/status`: JSON with the queue length, what the workers are doing and totals since start.
 
-Files are sent from disk (mongoose streams them, with its own ETag) with `Cache-Control: public, max-age=3600`.
+Files are sent from disk (mongoose streams them, with its own ETag) with `Cache-Control: no-cache`.
 
 `UgcServer --make-model <file.lxfml or sd0> <folder> [options]` and `UgcServer --make-modular "1:4713+1:4714+1:4715"
 <folder> [options]` make one item's files into a folder without a database, for trying settings; the options are
-processing options over the settings (e.g. `embree fast`), and it prints the time, the CPU time and what made it.
+processing options over the settings (`cpu`, `gpu` or `auto`), and it prints the time, the CPU time and what made it.
 
 ## Dashboard
 
@@ -1045,12 +550,8 @@ with `?property=<id>` / `?character=<id>` naming a page you may view (properties
 `own_properties`; characters: `characters_view`, or your own) that holds it. Until the UGC server has made an icon the
 pages show the item's own icon.
 
-## Not done yet
+## Client checks
 
-* Served models (`ugc_manifest_models`) are not checked in game yet: that the served mesh shows, that
-  `NotifyClientUGCModelReady` swaps a model a client built itself for the served one while it's shown, and how models
-  without collision behave.
-* HKX (physics) is not generated, so models downloaded from the UGC server have no collision for clients that never
-  built them.
-* A model's `.nif` made before `.sd0` files were written has none (and no checksum, so clients keep building that
-  model from its LXFML) until the model is made again (Reprocess on the dashboard).
+Follow [the gameplay checklist](Cop2.md). The client generates its own collision. A successful
+HTTP test only proves server delivery. Existing models without SD0 files and checksums need
+reprocessing before the client can receive the optimized version.

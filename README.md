@@ -203,16 +203,9 @@ A web dashboard for running and moderating a server, started and supervised by m
   inside a model stand the way the game shows them (scene pieces, canyon walls, signs).
 
 ### UGC server (`UgcServer`)
-Makes and serves player-built (Brick-by-Brick) models, so every player sees them and their icons without building them
-locally. See [docs/UgcServer.md](docs/UgcServer.md).
-* Builds each model's meshes from the client's brick primitives with LU Toolbox's palette and color variation, removes
-  faces nobody can see (the model rendered from 42 directions), bakes ambient occlusion, at two levels of detail, and
-  draws its icon (DXT5 DDS like the client's).
-* Processing options to compare side by side, per model or as defaults: rays traced by Intel Embree on the CPU (always
-  built), or optionally on AMD/NVIDIA GPUs (HIPRT) or Intel GPUs (Embree SYCL); icons optionally denoised with Intel
-  Open Image Denoise; or the whole model made by LU Toolbox itself in a headless Blender. The UGC page compares their
-  times and results.
-* Optional looks with the client's own shaders: metal, brushed steel, glow, glitter (animated flecks) and satin.
+[COP2](docs/Cop2.md) optimizes saved brick builds and renders inventory icons for player models,
+cars and rockets. The original client builds temporary geometry and collision from the saved source.
+See [UGC server setup and delivery](docs/UgcServer.md).
 * Serves models and icons to clients with or without the client's 3D services (the manifest the client asks worlds
   for, sd0 downloads); served models keep collision, built by each client from the model's LXFML.
 * Car and rocket icons made once per combination of modules; a queue in the database with a quiet period after saves,
