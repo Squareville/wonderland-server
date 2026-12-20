@@ -1,12 +1,12 @@
 # UGC Server
 
-The UGC server turns what players build into the files the game client downloads for them: an optimized mesh
-(`.nif`) and a 128x128 icon (`.dds`) for every brick-built model, and icons for modular builds (cars and rockets).
-It also serves those files, and the models' LXFML, to the client over HTTP, so the dashboard never has to answer the
-client's UGC traffic. It generates no physics (`.hkx`).
+`UgcServer` runs COP2 to optimize Brick-by-Brick models and render 128 × 128 DDS
+icons for models, cars, and rockets. It serves meshes, icons, and saved LXFML over
+HTTP. The client builds collision locally.
 
-It is a separate process like auth, chat and the dashboard: the master starts it when `enable_ugc_server=1` (in
-`masterconfig.ini`, default 0) and starts it again when its link to the master drops.
+Set `enable_ugc_server=1` in `masterconfig.ini` to start the service with
+`MasterServer`. The default is off. The master restarts the service if it loses
+the connection. See [COP2 setup](Cop2.md) for installation and testing.
 
 ## What the client asks for
 
@@ -30,7 +30,7 @@ Resource types are 0 LXFML, 1 NIF, 2 HKX, 3 DDS.
   again later. The worlds answer from checksums the UGC server stores (`ugc_file_checksums`), and the UGC server serves
   the `.sd0` files; see "Without 3D services" below for what keeps this off by default.
 
-### The manifest packets (checked in the client)
+### Manifest packets
 
 Both are plain packets (not game messages); offsets are after the 0x53 byte and the header (connection type, message
 id, a padding byte).
@@ -81,60 +81,45 @@ incorrect." and it silently uses its built-in defaults for everything (the patch
 shares its connection ("UGC site Info: Sharing main download connection" in the client's log); otherwise the log shows
 "UGC site Info: Host '...' - Connected '...'".
 
-### What the 1.10.64 client does in practice (checked in the client)
+### Client compatibility
 
-* With `UGCUSE3DSERVICES=7:1` the client downloads a property's models (`.lxfml.checksum`, `3DOPTIMIZED/*.nif.checksum`
-  and `*.hkx.checksum` for each). Every failed download is reported to the world as `UgcDownloadFailed` (world message
-  120), and the models then don't show (the server makes no `.hkx`, so this mode isn't usable for models).
-* With `UGCUSE3DSERVICES=7:0` (the client's own default) the client builds the models itself from the LXFML the world
-  sends, and property models load. Opening the backpack's models asks the world for each car's, rocket's and model's
-  icon manifest. With `ugc_manifest=1` the world answers (checked: the answers are read and the client goes on to
-  download each icon from `BrickModels/UserMade/<bucket>/<id>.dds.sd0` under its `UGCSERVERDIR`).
-* Earlier tests concluded that the client ignores the `UGCSERVER*` and `PATCHSERVER*` lines of `boot.cfg` and always
-  downloads from `http://127.0.0.1:80/lwoclient`. That was wrong: the test clients' `boot.cfg` had a line without its
-  trailing comma, so the client rejected the whole file and used its defaults (see the settings above). The UGC
-  server still serves `/lwoclient/UserBrickModels/...` as well as `client_path`, for clients left on the defaults.
-* A download that can't connect (HTTP status 0) counts as a UGC connection failure, and the client logs the player out
-  for it ("connection failed downloading UGC assets", `MainThread_LogoutDueToConnectionFailures`). Any
-  other failure (404, ...) only loses that file and is reported as `UgcDownloadFailed`.
-* A NIF the UGC server makes, put in place of one of the game's own models and spawned, renders in the client with its
-  colors: the NIFs are written like the game's `res/BrickModels/ndmade` files (nif.xml's 20.3.0.9, user version 0;
-  every shape with a material, alpha blending by the vertex alpha, specular off and vertex colors, in that order).
-* The server logs every client download with its answer (`Client download <path> -> <status>`), and answers the LXFML
-  from the database, so it is never waited for or evicted.
+Use `UGCUSE3DSERVICES=7:0` with client 1.10.64. This lets the client build
+collision from the LXFML supplied by the world. With `UGCUSE3DSERVICES=7:1`,
+the client expects all model files over HTTP and placed models can fail to appear.
+
+If the client ignores the configured address, check every trailing comma in
+`boot.cfg` and restart the client. A connection failure (status 0) logs the
+player out. For HTTP errors such as 404, the client reports `UgcDownloadFailed`
+to the world (message 120). Look for `Client download <path> -> <status>` in
+the UGC server log.
 
 ## Processing
 
-Install the tracing-enabled COP2 0.5.0 worker beside UgcServer (`cop2.exe` on Windows or
-`cop2` on Linux), or set `cop2_path` in ugcconfig.ini. Use a worker that supports
-`--icon-from-nif`, `--unlit`, `--preview` and `--assembly`. The server builds independently
-of COP2. Provide an unpacked effective client via `client_location`, including cdclient.fdb,
-the brick library and the modular meshes. The worker needs read access and private temporary
-space. Run the [acceptance checks](Cop2.md) before enabling downloads.
+`UgcServer` passes COP2 a copy of the saved LXFML. COP2 removes hidden faces,
+varies brick colors, and bakes vertex lighting for three levels of detail.
+Players download the finished NIF. The dashboard also keeps an unlit copy for
+comparison and a PNG preview of the inventory icon.
 
-The UGC worker passes a copy of the saved XML to COP2. It never writes the source row's
-LXFML. COP2 generates three levels of detail, removes hidden faces, varies materials,
-bakes vertex lighting and draws a 128 px DDS and matching PNG. The unlit mesh is for the
-dashboard. Only the baked mesh goes to the client. To keep icon redraws reproducible the
-first icon uses the serialized NIF with the same model ID as the redraw seed. For glow,
-only information retained in the NIF is available to that render.
+COP2 renders the first icon and later redraws from the same exported NIF, using
+the model ID as the seed. Only glow data stored in the NIF affects the icon.
 
-Cars and rockets send their native assemblyPartLOTs directly to COP2. The worker resolves
-the module records and geometry in the effective client. The server shares one result per
-normalized LOT combination. A change to the client assets requires an explicit regeneration.
+For cars and rockets, the server sends `assemblyPartLOTs` to COP2. COP2 looks up
+the parts in the unpacked client and assembles them for rendering. Builds with
+the same normalized part list share an icon. Regenerate these icons after
+changing the client assets.
 
 ### Processing options
 
-`cop2_backend` accepts `cpu` (default), `auto` and `gpu`. GPU baking requires a Vulkan
-worker and suitable hardware. Icons always render on CPU. `/reprocessproperty cpu` or
-**Make again with** overrides the backend once. Old processing options in history are
-retained. Legacy queued options use the configured backend. No Blender fallback is run.
+Set `cop2_backend` in `ugcconfig.ini` to `cpu` (default), `gpu`, or `auto`.
+GPU baking requires a Vulkan build and compatible hardware. Icons always
+render on the CPU. Use **Make again with** in the dashboard or run
+`/reprocessproperty gpu` to override the setting for one run.
 
-The icon editor layers defaults, a type preset and a model or combination override.
-With no custom values the pinned COP2 type camera and lighting apply. The editor uses
-the established dashboard camera and lighting controls for custom values. Previews are
-temporary and never replace published assets. Use **Draw all icons of this type again**
-to update existing icons after changing a preset. A model redraw reads its stored NIF.
+The icon editor starts with the server defaults and applies the type preset,
+then any override for the individual model or part combination. Without custom
+settings, COP2 uses the camera and lighting for that build type. Previews leave
+published icons unchanged. After editing a preset, select **Draw all icons of
+this type again** to update existing icons.
 
 ## Storage
 
@@ -237,145 +222,96 @@ XML) get the same when they load (`InventoryComponent`, `AssignModularBuildId`).
 
 ## Without 3D services (`UGCUSE3DSERVICES=7:0`)
 
-`UgcManifest` (dGame/dUtilities) answers `REQUEST_UGC_MANIFEST_INFO` when `ugc_manifest=1` (`sharedconfig.ini`,
-default 0):
+`UgcManifest` handles `REQUEST_UGC_MANIFEST_INFO` when `ugc_manifest=1`.
+The world looks up the checksum in the database and returns
+`UGC_MANIFEST_RESPONSE`. Model requests get an immediate response.
 
-* The world's main thread handles the packet (`g_WorldHandlers`), looks the checksum up with one indexed query and sends
-  `UGC_MANIFEST_RESPONSE` to that client in the same tick.
-* Icons (DDS): an icon that isn't made yet isn't answered: the request waits (at most 512, for 15 minutes) and
-  `UgcManifest::Update` (world tick) looks again every 5 seconds, answering once the UGC server has stored the checksum.
-  A model still in its quiet period after a save is made right away (`ExpediteUgcModel`), as when a client asks the UGC
-  server directly. Waiting requests are dropped when the client disconnects.
-* Player models' files (NIF, HKX, LXFML) are always answered at once, see "Models without 3D services".
-* No worker threads, HTTP or file reads in the world: the UGC server precomputes the checksums into the database (the
-  LXFML's is worked out from the `ugc` row on the main thread and kept).
+Opening the Models tab requests icons for custom models, cars, and rockets.
+If an icon is missing, the world asks the queue to process the model early
+and checks for its checksum every five seconds. It holds up to 512 requests
+for 15 minutes and drops them on disconnect.
 
-The UGC server serves `BrickModels/UserMade/<bucket>/<id>.<ext>.sd0` under `client_path`, under
-`/<any folder>/UserBrickModels` (the client's default `UGCSERVERDIR`, `lwoclient/UserBrickModels` with its built-in
-patch folder) and at the root; `.dds` is a model's icon or a car or rocket build's combination icon, `.nif` a model's
-mesh, `.lxfml` the model's LXFML from the database, `.hkx` 404.
-
-It is off by default because a client whose `boot.cfg` doesn't point at the UGC server downloads from its defaults (the
-patch server's address, `http://127.0.0.1:80/lwoclient` when that isn't set either) and is logged out when it can't
-connect there. Turn it on when the players' `boot.cfg` has `UGCSERVERIP`, `UGCSERVERPORT` and `UGCSERVERDIR` for the
-UGC server (see the settings above), or when the patch server's address is the UGC server.
+The client requests `BrickModels/UserMade/<bucket>/<id>.<ext>.sd0` under
+`client_path`. The server also accepts the default `/lwoclient/UserBrickModels`
+prefix, other paths ending in `/UserBrickModels`, and requests at the root.
+Configure the client's UGC endpoint before enabling manifests.
 
 ### Models without 3D services (`ugc_manifest_models`)
 
-What the 1.10.64 client does with a placed player model (LOT 14, spawned with `blueprintid`), checked in the client:
+Enable `ugc_manifest` and `ugc_manifest_models` in `sharedconfig.ini` to serve
+optimized meshes. Both settings default to 0.
 
-* The model's BlueprintComponent (component 42) sets `renderUserGen=1` and `physicsUserGen=1` in the spawn data itself
-  when it has a `blueprintid` and no `nif_name` / `hkx_name` (`LWOBlueprintComponent::PrepareConfigData`),
-  so the render component always loads the blueprint's NIF (resource type 1) and the physics its HKX (type 2) by
-  blueprint id (`ObjectLoader2::LoadRenderComponent`; `LWOBasePhysComponent::LoadHkxDataFromConfig`,
-  ). There's no choice between LXFML and NIF on the render side, and the world needn't send `renderUserGen`.
-  The ModelBehaviorComponent loads the blueprint's LXFML (type 0) as well (`RequestBlueprintData`).
-* Every such request first needs the blueprint's manifest info (`UGCManifest_Base::GetOrRequestManifestInfo`,
-  ): a cached entry is used at once (an entry with valid 1 never expires; one with valid 0 expires after
-  300 seconds, `UGCManifest_Client::IsEntryExpired`),
-  else the request waits and the client sends `REQUEST_UGC_MANIFEST_INFO`. **There is no timeout**: a manifest request
-  the world never answers leaves that file, and the model, waiting for good
-  (`LWOResMgr2Interface::RequestBlueprintManifestThenLoad`).
-* With the answer, the client uses the file it has when its MD5 matches (or the answer's valid is 0 and it has one),
-  else downloads it (`LoadBlueprintResource`). A failed download (404) leaves the model without that file
-  (no fallback to the LXFML) and is reported as `UgcDownloadFailed` (world message 120, with the status); status 0 logs
-  the player out.
-* The LXFML the world sends when a property loads (`BlueprintSaveResponse` with local id 0) makes the client build the
-  NIF and HKX itself and cache the manifest info of the LXFML, NIF and HKX with its own files' MD5s
-  (`LWOBBBInterface::MainThread_ProcessModelResponse`), which answers its own requests, so nothing is
-  downloaded. That's how DLU always showed models. The build runs on the client's BBB thread and writes
-  `BrickModels/UserMade/<bucket>/<id>.lxfml`, `.nif` and `.hkx`, the paths a download uses
-  (`LWOBBBInterface::GenerateModelFromLxfml`). So every LXFML sent to a client replaces a served `.nif` it
-  downloaded, on disk and in its manifest cache, once that build is done; a mesh already drawn stays.
-* A single-asset flush (ResMgr2 0x2b06, what `NotifyClientUGCModelReady` sends) erases the path from every resource
-  cache at once (`ResourceCache::FlushCachedAsset`); objects already drawn keep their mesh.
-* A download is tried 3 times; after that the client uses the file it has, if any (its own build), else the model has
-  no file (`LWOResMgr2Interface::GetResource`).
-* `NotifyClientUGCModelReady` (game message 909, the blueprint id only) to a model: its BlueprintComponent flushes the
-  cached NIF, HKX and LXFML of that blueprint and requests the NIF and HKX again
-  (`LWOBlueprintComponent::OnNotifyClientUGCModelReady`). It doesn't clear the manifest cache, so the new
-  checksum has to reach the client first: a `UGC_MANIFEST_RESPONSE` the client didn't ask for updates its cache
-  (`PacketHandler_MSG_CLIENT_UGC_MANIFEST_RESPONSE` caches whatever arrives).
-* Live packet captures of a property load weren't available to compare with.
+#### Property loading
 
-With `ugc_manifest=1` and `ugc_manifest_models=1` (`sharedconfig.ini`, default 0; the dashboard shows it under UGC
-serving), the worlds:
+For a placed model (LOT 14), the 1.10.64 client uses `blueprintid` to request
+the LXFML, mesh, and collision data. The client waits indefinitely for missing
+manifest responses. It caches valid entries until replaced and retries invalid
+entries after 300 seconds.
 
-* **Property load**: send the LXFML (one `BlueprintSaveResponse`) only for the models whose mesh the UGC server hasn't
-  made (no `model.nif` in `ugc_file_checksums`). Made ones are left out: the client asks for their files, downloads
-  the served mesh and draws it. Before the models are constructed for the player, the world sends them the served NIF
-  checksum of every made model placed there (`UgcManifest::OnPropertyLoading`): after an earlier visit the client's
-  cached NIF checksum is its own build's (from the LXFML it got for the HKX, or before the model was made), which it
-  would use without asking; with the served one it downloads the served mesh again. Tried and dropped: sending every model's LXFML (the client builds its own NIF and HKX)
-  and switching to the served mesh 3 s later with the served NIF's checksum, `NotifyClientUGCModelReady` and the model
-  constructed again: the client kept drawing its own build (most likely because its builds of those LXFMLs finished
-  after the switch and cached their own NIFs again; see "Waiting for the client's own build").
-* **NIF** of a made model: the UGC server's checksum; the client downloads `<id>.nif.sd0` from the UGC server.
-* **LXFML** of a made model: the MD5 and size of the stored LXFML inflated (what the UGC server serves as
-  `<id>.lxfml.sd0`), worked out once per model and kept.
-* **Local collision, default behavior**: the model's LXFML (the UGC server makes no physics). The client builds the model from it and
-  loads its own HKX, so served models have collision; the mesh already drawn stays the served one. The build also
-  replaces the served `.nif` on disk and its cached checksum (see above), so the next load needs the served checksum
-  again (Property load). A valid entry in the running client does not establish that the entry survives a restart.
-* See [the cache experiment](Cop2-cache-investigation.md) for the first-visit collision regression and restart measurements.
-* **Any model file of a model that isn't made** (e.g. a model someone else just placed, or `ugc_manifest_models=0`):
-  the model's LXFML to that client (once per 10 seconds for the three requests), which builds it itself, so a model is
-  never left waiting. A blueprint that isn't a player model gets valid 0.
-* **Made again**: when the UGC server writes a model's mesh with a different checksum than before (made for the first
-  time, or remade after a change), it sends `UGC_MODELS_MADE` (master message 37, the blueprint ids) to the master,
-  which passes it to every world. A world with that model placed switches each player the model is shown to
-  (`UgcManifest::SwitchClient`): the served NIF's checksum, `NotifyClientUGCModelReady` to each placed copy (the
-  client flushes its cached NIF, HKX and LXFML and downloads the served NIF), and 1.5 s later each copy taken down for
-  that player and constructed again 1 s after that; the new object draws the served NIF and loads the client's own HKX
-  (still cached), so it keeps collision.
-* **Switch timing.** A Brick-by-Brick save records the builder's blueprint for resend suppression. The builder
-  switches as soon as COP2 publishes the mesh. The separate save debounce still applies. Property loads and
-  source requests retain the 30 s grace period after the last LXFML delivery. A client's local build can finish
-  late and replace the downloaded NIF and checksum. There is no confirmed completion signal for that build.
-* **Pickup and placement.** The world remembers outstanding refreshes per client and blueprint until dispatch
-  or disconnect. If a model is held or out of view at completion or at the deadline, placement or entry into
-  view checks for a ready mesh and schedules the switch again. An HKX request for an already served mesh
-  does not by itself create a new refresh.
-  On 20 December 2026 the tester reported "it doesn't seem to be reprocessing even though I recolored and resaved it."
-  The main dragon mesh finished processing in 4.435 s. Its pickup overlapped the old 30 s deadline. The two
-  smaller meshes downloaded while the main one remained the client's temporary copy.
-  A model made again unchanged (after eviction) isn't sent. Nothing polls: one message per batch of made models.
+Before creating the placed objects, `UgcManifest::OnPropertyLoading` sends the
+checksum for each optimized NIF. This replaces any checksum left by the client's
+local build. The world handles subsequent requests as follows.
 
-* **`/reprocessproperty [options]`** (GM 8): every model placed on the property the player is on goes back to the UGC
-  server's queue (`ResetPropertyUgcModelProcessing`), with the processing options given for that make (see
-  "Processing options"; none: the settings'). The world checks every 5 seconds; once none is pending (or after 15
-  minutes) it sends every player in the world the new `model.nif` checksums and transfers them back into the same
-  zone and clone. The client loads the property again and downloads the new meshes (its manifest cache has the new
-  checksums, which its files don't match). Models of a reprocess skip the "made again" switch.
-  The models are queued as priority (`ugc.priority`, also set by the dashboard's Reprocess all models): the UGC
-  server takes them before any other model, polls them even when its queue is full and puts them at its front (as
-  cars and rockets); the flag clears once a model is made.
+| Request | World response |
+| --- | --- |
+| Optimized mesh | Send the NIF checksum. The client downloads the file if its local copy differs. |
+| Saved source | Send the MD5 and size of the uncompressed LXFML. |
+| Collision | Send the LXFML in `BlueprintSaveResponse` so the client can build collision locally. |
+| Model still processing or optimized meshes disabled | Send the source once per client and blueprint within a 10-second window. |
+| Unknown blueprint | Return `valid=0`. |
+
+The client's local build can replace the downloaded NIF and checksum on disk
+while the optimized mesh remains visible. This explains why a later visit can
+download the same mesh again. See [Property mesh caching](Cop2-cache-investigation.md).
+
+#### Updating a visible model
+
+When the NIF checksum changes, `UgcServer` sends `UGC_MODELS_MADE` to the master,
+which forwards the blueprint IDs to the worlds. Each world updates the clients
+that can see the model. Rebuilding an identical file after eviction skips this step.
+
+1. Send the new NIF checksum before `NotifyClientUGCModelReady` (message 909).
+   The client clears the cached resources for that blueprint but keeps its manifest.
+2. Wait 1.5 seconds, remove the placed copies for that client, and recreate them
+   one second later. The new objects use the downloaded mesh and local collision.
+
+After a Brick-by-Brick save, the builder gets the update as soon as the mesh is
+ready. The save delay below still applies. For property loads and other source
+requests, the world waits 30 seconds after sending the LXFML to give the client's
+local build time to finish.
+
+If a player picks up the model or moves out of view, the world keeps the pending
+update until delivery or disconnect. Placing the model or bringing it back into
+view triggers another check. A collision request alone does not trigger a new
+update for a mesh already delivered.
+
+#### Reprocessing a property
+
+At GM level 8, run `/reprocessproperty` or `/reloadpropertymodels` to queue all
+brick-built models on the current property at high priority. Optionally append
+`cpu`, `gpu`, or `auto`. The world checks progress every five seconds. When the
+queue for the property clears or 15 minutes pass, the world sends the checksums
+and reloads the property for everyone in that instance. This replaces individual
+mesh updates during the bulk operation.
 
 ### Waiting while the owner is still building
 
-A saved model isn't made right away: `InsertNewUgcModel` stores `process_after` = now + `ugc_debounce_seconds`
-(`sharedconfig.ini`, default 120, 0: right away) and moves the owner's other waiting models to that time too, so each
-save starts the wait again. The UGC server only takes models whose `process_after` has passed. The wait ends early when
-a game client asks for the model's files, when the owner leaves the world or logs out, or when it is made again from
-the dashboard. Every save is a new blueprint: versions deleted during the wait are never made. It survives restarts.
+Each save resets the delay for the owner's pending models. Set
+`ugc_debounce_seconds` in `sharedconfig.ini` to change the delay (default 120
+seconds, 0 for immediate processing). A client request, the owner leaving the
+world, or a dashboard reprocess can end the wait early. The database stores the
+deadline in `process_after`, so it survives a restart.
 
-The database is the queue: the UGC server looks for rows with `is_optimized = 0` every `poll_interval_ms` (default
-2000), `poll_batch` (32) or enough to keep every worker busy at a time: priority rows first (`ugc.priority`, set when
-staff reprocess a property: `/reprocessproperty` or the dashboard's Reprocess all models), then the least tried, then
-the newest. Cars and rockets and priority models are polled even when the queue is full and go to its front. Worlds
-need no change to have new models processed. Rows that failed are tried again up to
-`max_attempts` (default 3) times. Reprocessing (dashboard) sets rows back to `is_optimized = 0, process_attempts = 0`.
-No master messages are needed for any of it.
+The server polls every `poll_interval_ms` (default 2000). It takes priority
+jobs first, then models with fewer attempts, then newer models. Cars, rockets,
+and priority jobs go to the front even when the regular queue is full.
 
 ### Queue on property save (`queue_on_property_save`)
 
-Enabled by default. The UGC server only takes pending models with `ugc.queued = 1` (mysql 104 / sqlite 87), so a
-server that turns the UGC server on with years of never-made models doesn't queue them all at once. `queued` is set by
-`InsertNewUgcModel` and `UpdateUgcModelData` (a Brick By Brick save), by every reset (`ResetUgcModelProcessing`,
-`ResetPropertyUgcModelProcessing`: the dashboard's Make again, `/reprocessproperty`), and for every model placed on a
-property when the property is saved (`PropertyManagementComponent::Save` calls `QueuePropertyUgcModels`: finishing
-building, placing, moving or picking up a model, a hand-off). Rows from before the column are 0. The UGC page counts
-the waiting models that aren't queued apart. Turning it off makes every waiting model eligible again.
+By default, the worker processes only pending models with `ugc.queued = 1`.
+Saving a model, saving a property containing it, or requesting a reprocess
+sets this flag. Existing rows start at 0 after migration (MySQL 104, SQLite 87).
+Disabling this setting makes the entire backlog eligible for processing.
 
 ### Marking models for processing (for code that writes `ugc` rows)
 
@@ -389,26 +325,32 @@ the waiting models that aren't queued apart. Turning it off makes every waiting 
 
 ## Threads and budgets
 
-The main UGC thread owns the database, HTTP and RakNet. Each worker runs a separate COP2
-process without a shell. A job writes into a private scratch folder. The worker checks the
-report and files and stages downloads. Before publishing, the main thread transactionally
-claims the exact saved blob, attempt and requested backend. Concurrent saves and deletes
-invalidate checksums. Superseded output is discarded. Database and filesystem commits
-are separate operations. If a host crashes between them, reprocess affected rows.
+Each worker runs one COP2 process in a private temporary directory. The main
+thread handles the database and network traffic. Before publishing output, it
+checks that the source, attempt, and requested backend still match the job.
+It discards results for deleted or superseded saves. If a crash interrupts
+publication between database and file updates, reprocess the affected models.
 
-* `worker_threads=1` sets the concurrent job count. `cop2_threads=2` limits threads per job.
-* `max_cpu_percent=25` budgets a share of total CPU. Windows uses per-process Job Objects
-  and Linux samples child CPU time against the shared budget. Short bursts are possible.
-  `worker_nice=10` sets Linux worker priority. Windows uses below-normal child priority.
-* `max_memory_mb=0` disables the memory limit. A nonzero value gates estimated concurrent
-  memory and divides the hard child budget by the worker count. Linux limits virtual
-  address space, which can exceed resident memory substantially. Test this with the intended backend.
-* `cop2_timeout_seconds=300` bounds each invocation. `max_attempts=3` bounds retries.
-  Limits on model parts and ray count default to zero (no additional limit).
-  See `max_model_bricks`, `cop2_max_rays`, `pause_hours` and `poll_batch`.
-* `cop2_samples=64` sets icon samples per pixel. `cop2_super_emissive=1` enables the optional glow bake.
-* The queue only considers saved or explicitly queued rows by default. Keep the worker
-  disabled until the offline check passes. Use a fresh output directory for the first trial.
+Set these options in `ugcconfig.ini`.
+
+| Setting | Default | Purpose |
+| --- | ---: | --- |
+| `worker_threads` | 1 | Maximum concurrent jobs |
+| `cop2_threads` | 2 | CPU threads per job |
+| `max_cpu_percent` | 25 | Share of total CPU available to workers |
+| `worker_nice` | 10 | Linux worker priority |
+| `max_memory_mb` | 0 | Memory budget divided among workers, 0 for unlimited |
+| `cop2_timeout_seconds` | 300 | Time limit per invocation |
+| `max_attempts` | 3 | Total attempts before marking a job failed |
+| `max_model_bricks` | 0 | Brick limit per model, 0 for unlimited |
+| `cop2_max_rays` | 0 | Ray budget per job, 0 for unlimited |
+| `cop2_samples` | 64 | Samples per pixel for icons |
+| `cop2_super_emissive` | 0 | Set to 1 to bake glow and emitted light into vertex colors |
+| `poll_batch` | 32 | Batch size for queue polling |
+
+Windows uses Job Objects and below-normal process priority. Linux samples child
+CPU usage, so short bursts can exceed the target. Linux memory limits apply to
+virtual address space, which can be much larger than resident memory.
 
 ## HTTP
 
@@ -435,11 +377,18 @@ files are what every player on a property sees anyway):
   made); delete is described under Storage.
 * `/status`: JSON with the queue length, what the workers are doing and totals since start.
 
-Files are sent from disk (mongoose streams them, with its own ETag) with `Cache-Control: no-cache`.
+Mongoose streams files from disk with an ETag and `Cache-Control: no-cache`.
 
-`UgcServer --make-model <file.lxfml or sd0> <folder> [options]` and `UgcServer --make-modular "1:4713+1:4714+1:4715"
-<folder> [options]` make one item's files into a folder without a database, for trying settings; the options are
-processing options over the settings (`cpu`, `gpu` or `auto`), and it prints the time, the CPU time and what made it.
+### Offline processing
+
+Run either command from the server directory to test a single build without a
+database. The last argument overrides the configured backend for that run.
+Omit it to use the default. The model command accepts LXFML or SD0 input.
+
+```sh
+UgcServer --make-model model.lxfml output cpu
+UgcServer --make-modular "1:4713+1:4714+1:4715" output cpu
+```
 
 ## Dashboard
 
@@ -557,6 +506,6 @@ pages show the item's own icon.
 
 ## Client checks
 
-Follow [the gameplay checklist](Cop2.md). The client generates its own collision. A successful
-HTTP test only proves server delivery. Existing models without SD0 files and checksums need
-reprocessing before the client can receive the optimized version.
+Use the [in-game tests](Cop2.md#test-in-game) to verify mesh updates, icons, and
+collision. Reprocess any existing models that lack SD0 files or checksums before
+testing downloads.

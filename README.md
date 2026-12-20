@@ -203,16 +203,15 @@ A web dashboard for running and moderating a server, started and supervised by m
   inside a model stand the way the game shows them (scene pieces, canyon walls, signs).
 
 ### UGC server (`UgcServer`)
-[COP2](docs/Cop2.md) optimizes saved brick builds and renders inventory icons for player models,
-cars and rockets. The original client builds temporary geometry and collision from the saved source.
-See [UGC server setup and delivery](docs/UgcServer.md).
-* Serves models and icons to clients with or without the client's 3D services (the manifest the client asks worlds
-  for, sd0 downloads); served models keep collision, built by each client from the model's LXFML.
-* Car and rocket icons made once per combination of modules; a queue in the database with a quiet period after saves,
-  staff reprocessing at the front, CPU and memory budgets, crash dumps, storage caps and purging.
-* Dashboard pages: a UGC gallery and viewer, sortable lists with processing time, CPU, memory and triangles saved, a
-  3D icon pose editor, per-model and per-kind icon settings.
-* `/reprocessproperty` makes a property's models again and reloads the property for everyone on it.
+
+[UgcServer](docs/UgcServer.md) uses [COP2](docs/Cop2.md) to optimize brick-built models and render
+inventory icons. The client builds collision from the saved model.
+
+* Cars and rockets share an icon when they use the same combination of parts.
+* Server operators can limit CPU use, memory, and disk space.
+* The dashboard shows processing times and triangle counts. Use the icon editor to set a default
+  camera and lighting for each build type or adjust an individual icon.
+* `/reprocessproperty` rebuilds the models and reloads the property for everyone on it.
 
 ### Live updates and moving players
 * **Live updates:** move every server onto a new build without a restart. Worlds are replaced one by one and their

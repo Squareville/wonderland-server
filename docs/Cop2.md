@@ -1,175 +1,126 @@
-# COP2 integration
+# COP2 setup
 
-The local feature/cop2 branch starts at Aaron's experimental 4d2c9071. It has a
-separate client, server, player database and artifact directory. Keep upstream
-read-only and commits local for manual publication.
+COP2 optimizes Brick-by-Brick models and renders inventory icons for models, cars, and rockets.
+The server runs COP2 as a separate process. It passes a copy of the saved LXFML to COP2
+and keeps the original for editing. The stock client builds collision locally.
 
-## Ownership
+## Install the worker
 
-Christopher, 19 December 2026
+1. Build and configure the server as usual. Apply database migrations before starting
+   the server. For an existing database, back it up and test the migration on a copy first.
+2. Place a tracing-enabled COP2 build next to `UgcServer` or set `cop2_path` in
+   `ugcconfig.ini`. Use `cop2.exe` on Windows and `cop2` on Linux. The worker must
+   support `--icon-from-nif`, `--unlit`, `--preview`, and `--assembly`.
+3. Set `client_location` in `sharedconfig.ini` to the unpacked client directory. Include any project patches
+   so COP2 uses the same brick library, colors, database, and modular parts as players.
+4. Give the server read access to the client and write access to a temporary directory
+   and `ugc_output_dir`. For a first test, use a new output directory.
 
-> The original ugc lxfml's in the server should remain untouched and vanilla
+Run the smoke test from the server's runtime directory. Replace the example paths
+with the paths to your checkout and client.
 
-> No client mods yet.
+```sh
+python /path/to/server/tests/dUgcTests/cop2_smoke.py /path/to/client/res/BrickModels/3littlebricks.lxfml
+```
 
-> we are keeping hkx *strictly* out of cop2 and DLU.
+The test uses temporary files. It checks raw and compressed input, all three levels of
+detail, the unlit mesh, icons, modular builds, checksums, and invalid input.
 
-The client supplies temporary geometry and all collision. The server owns saves,
-permissions, scheduling, resource budgets, manifests, storage and dashboard presets.
-COP2 is the sole visual processor. It builds optimized NIFs and DDS icons from copies
-of saved source and renders car and rocket icons from native assemblyPartLOTs.
-Keep server defaults, type presets and individual overrides in that order.
+## Enable downloads
 
-## Delivery and checks
+For a local test with an unmodified 1.10.64 client, use these settings.
 
-0. Isolate the baseline and check dependencies and build portability.
-1. Replace processing with a bounded external COP2 process.
-2. Compare rocket and car results with known renders.
-3. Verify Brick-by-Brick output and original source preservation.
-4. Exercise SD0 downloads and native manifest packets for placed models.
-5. Validate visible mesh, local collision and cache reuse with a cold visitor,
-   re-entry and full restart. HTTP success alone cannot prove this.
-6. Test saves, superseded jobs, deletion and live updates.
-7. Test budgets, failure recovery, dashboard previews and preset changes.
-8. Run Windows and Linux tests and record performance and deployment details.
-9. Review dependencies, migrations, docs and local commits for integration.
+| File | Setting |
+| --- | --- |
+| `masterconfig.ini` | `enable_ugc_server=1` |
+| `sharedconfig.ini` | `ugc_manifest=1` and `ugc_manifest_models=1` |
+| `ugcconfig.ini` | `listen_ip=127.0.0.1`, `port=2008`, and `client_path=/ugc` |
 
-## Reproduce the integration
-
-Use an isolated deployment and an empty SQLite player database. The server branch starts
-at 4d2c9071. Pair it with COP2 947d5d2 or a compatible later tracing build. No worker
-source is vendored into the server. Keep the worker, the effective client, generated files
-and runtime data outside Git. Never copy an existing server's credentials into the lab.
-
-1. Configure the server as usual with ENABLE_TESTING=ON. Build MasterServer, AuthServer,
-   ChatServer, WorldServer, UgcServer, DashboardServer, dUgcTests, dDatabaseSqliteTests
-   and dGameTests. Deploy their runtime dependencies and migrations. If using the dashboard,
-   include its updated static assets and templates. Install COP2 beside UgcServer.
-2. Use a separate copy of the unpacked client with project data overlaid. Set
-   `client_location` to this directory, `database_type=sqlite` and a private
-   `sqlite_database_path`. Keep TCP and UDP services on loopback for local testing.
-   Use distinct ports for the master links, chat sockets, UGC service and world range.
-   The stock client uses UDP port 1001 for login and ignores AUTHSERVERPORT. If another
-   server already uses 127.0.0.1 on ports 1001 and 1002, first check that 127.0.0.2 is
-   available on both ports. In the isolated authconfig.ini set auth_server_port=1001 and
-   bind_ip=127.0.0.2. This overrides sharedconfig.ini for auth alone. Set the lab client's
-   boot.cfg entry to AUTHSERVERIP=0:127.0.0.2, and fully restart the client. Keep the
-   original world and UGC loopback addresses. Verify the socket owners on both addresses
-   before login. Contacting a different server can produce a game version error.
-3. Use fresh configuration defaults. Run `MasterServer --migrations-only` and verify the
-   result before creating disposable accounts. Old databases may run unrelated historical
-   migrations including brick normalization. Back up and rehearse any migration separately.
-4. Run the tests below. Enable `enable_ugc_server=1` on master, then `ugc_manifest=1`
-   and `ugc_manifest_models=1` in sharedconfig.ini. The test client's boot.cfg must target
-   the isolated auth socket and UGC HTTP endpoint. Use `UGCUSE3DSERVICES=7:0,` and
-   `UGCSERVERDIR=0:/ugc,` with matching address and port. Preserve every trailing comma.
-5. Start master from its own binary directory. Confirm both startup worlds are ready,
-   check the listening interfaces and request the UGC server's `/status`. The dashboard
-   is optional. Keep it local and use its authenticated routes for administration.
-6. To stop serving generated files, turn off both manifest switches, restart the worlds
-   and disable the separate service. Keep source rows and working backups. A stored
-   derivative is disposable. Changing a worker or client library requires a deliberate
-   reprocess of existing results.
-
-### Automated acceptance
-
-Run the first three commands in the build directory. Run the last one from the configured
-runtime directory with the paths adjusted to your checkout and private client.
+Update the matching entries in the client's `boot.cfg`. Keep the trailing commas.
 
 ```text
+UGCUSE3DSERVICES=7:0,
+UGCSERVERIP=0:127.0.0.1,
+UGCSERVERPORT=1:2008,
+UGCSERVERDIR=0:/ugc,
+```
+
+Start `MasterServer` from the server directory. Check `http://127.0.0.1:2008/status`
+for the queue length and worker status. Restart the client after changing `boot.cfg`.
+
+For remote clients, use an address they can reach. See [UGC Server](UgcServer.md)
+for network settings, storage, worker limits, and dashboard controls.
+
+### Running two servers locally
+
+Use separate client copies, databases, output directories, and service ports. The stock
+client always connects to UDP port 1001 for login. It ignores `AUTHSERVERPORT`.
+
+If another server uses `127.0.0.1`, check that ports 1001 and 1002 are available on
+`127.0.0.2`. Set `bind_ip=127.0.0.2` and `auth_server_port=1001` in the second
+server's `authconfig.ini`. Set `AUTHSERVERIP=0:127.0.0.2,` in its client's `boot.cfg`.
+This changes the login address only. If the client reports an outdated game, check
+which server is listening on the login address.
+
+## Test in game
+
+1. Build and save a model on a property. The client shows a temporary mesh while
+   COP2 processes the save. Check that the optimized mesh appears when the job finishes.
+2. Pick up the model and check its inventory icon. Edit it, save again, and check
+   that both the mesh and the icon update.
+3. Visit the property with a second character who has never loaded the model.
+   Walk into the model to check collision. Repeat after restarting the client.
+
+A repeat visit can download the same NIF again. The client may overwrite the downloaded
+file when it builds collision. See [Property mesh caching](Cop2-cache-investigation.md).
+
+### Check the client cache
+
+Run these commands from `tests/dUgcTests`, once after each visit. Use the same
+blueprint ID and server log for both runs. The script only reads the cache.
+
+```sh
+python check_client_cache.py CLIENT OUTPUT_DIR BLUEPRINT_ID --log UGC_LOG > first.json
+python check_client_cache.py CLIENT OUTPUT_DIR BLUEPRINT_ID --log UGC_LOG --previous first.json
+```
+
+`CLIENT` is the client directory and `OUTPUT_DIR` is the server's `ugc_output_dir`.
+Exit code 1 means the cached mesh differs from the server mesh or the local collision
+file is missing. Exit code 2 means the current files passed those checks but the
+snapshots differ.
+
+Check `new_downloads.responses_200` for repeat transfers even if the files match.
+A null `new_downloads` means the logs could not be compared. Let the log flush and
+keep other clients off the test property while measuring.
+
+## Troubleshoot inventory changes
+
+Set `inventory_trace=1` in `worldconfig.ini` and restart the worlds. Look for
+`[inventory]` and `world-ready` in the world log. The `ms` field is Unix time in
+milliseconds. Remove the setting and restart the worlds to stop tracing.
+
+- **Equip failures.** Match the item ID in `equip-request` to its bag and slot.
+  Check the lookup result and any subsequent `equip` decision. Loading a character's
+  inventory also produces `add` entries. The server cannot see clicks that never
+  reach the handler.
+- **Incorrect icons.** Use `pickup` or `place-request` to match an item ID to a
+  blueprint. Compare `icon-request` and `icon-manifest-sent` with the DDS download
+  in the UGC server log. A cached icon may need no HTTP request.
+
+## Update or disable processing
+
+After changing COP2 or the client assets, reprocess existing models from the dashboard
+or run `/reprocessproperty` on the property (GM level 8). To stop serving generated
+assets, disable both manifest settings, restart the worlds, and disable the UGC
+service. Keep the saved LXFML.
+
+## Developer tests
+
+Configure the build with `ENABLE_TESTING=ON`. Run the test executables from the build
+directory. On Linux, prefix each executable with `./`.
+
+```sh
 dUgcTests
 dDatabaseSqliteTests
-dGameTests --gtest_filter=*Ugc*:*UGC*:*BrickByBrick*:*Modular*
-python <checkout>/tests/dUgcTests/cop2_smoke.py <client>/res/BrickModels/3littlebricks.lxfml
+dGameTests --gtest_filter="*Ugc*:*UGC*:*BrickByBrick*:*Modular*"
 ```
-
-On Linux use the executable paths with ./ and quote the test filter. The smoke test
-checks raw XML and SD0 equivalence, rocket and car assembly, a valid DDS, a PNG, three
-LODs, pre-bake output, checksums and rejection of malformed input. It uses temporary files.
-
-### Gameplay acceptance
-
-Start with a fresh visitor cache and an approved test property. Record the blueprint ID
-of a served model and inspect the model after the client settles. Verify the baked appearance,
-walk into the model and check that picking it up and editing it as the owner still works.
-For a new save, watch the temporary model while the job runs and check the switch after
-publication. Re-enter as the visitor and repeat after a full client restart.
-
-```text
-python check_client_cache.py <client> <ugc_output_dir> <blueprint> --log <ugc_log> > first.json
-python check_client_cache.py <client> <ugc_output_dir> <blueprint> --log <ugc_log> --previous first.json
-```
-
-The checker lives in tests/dUgcTests. Exit 1 means the cached NIF differs or collision data
-is absent. Exit 2 means the current files match but changed between observations. Use the same UGC log
-across both visits and isolate other clients. The optional --log flag counts logged NIF
-requests and HTTP 200 responses. A null new_downloads means the snapshots cannot be compared.
-A positive response delta shows another transfer even when the files are unchanged. Wait
-for log buffers to flush before interpreting zero and verify logging during the first visit.
-A collision file does not prove collision works. Never replace a player's cache during this test.
-
-## Evidence and limits
-
-Local validation on 19 December 2026 used MSVC on Windows and Clang for the server on Linux,
-with separate Windows and Linux COP2 builds. Aaron's baseline UGC suite required relinking
-against an available Embree build on Linux. 68 tests passed and two optional integrations
-were skipped. The original Windows baseline required portability changes.
-
-* Each integrated server build passed 21 UGC tests, 49 SQLite tests and 45 selected game
-  tests. COP2 passed 19 tests on Windows and 18 on Linux. The JavaScript pose fixture
-  passed under Node on Windows. Both private-client smoke tests passed.
-* A live loopback SQLite deployment served nine SD0 downloads for three brick models and
-  three modular builds. Their inflated data matched the database checksums and lengths.
-  Two rocket records shared a combination. A server restart reused the files without
-  making new jobs. Saved raw and SD0 inputs stayed byte-identical.
-* The 52-brick dragon statue went from 21,972 to 6,826 triangles at the highest detail
-  in a 5.586 s CPU job with two COP2 threads. A separate Windows worker invocation took
-  0.869 s with all six dispatches on the GPU. These are individual observations.
-* A malformed job exhausted three attempts. A one-second timeout stopped a worker and a
-  subsequent job succeeded on each platform. Live edits and deletion during processing
-  discarded stale results. Preview requests returned PNGs and modular assembly meshes.
-  Changing a rocket preset left the car alone. A combination override took precedence.
-  Resetting the player-model preset reproduced all three DDS files byte for byte.
-* On 19 December 2026 the first property load exposed a Windows release build crash in the
-  component whitelist. ModelComponentTests.PhysicsFollowsModelBehaviors reproduced it. After
-  the fix the world loaded clone 1. Christopher reported “Yeah, collision works. I restarted
-  the client and came back, looks the same to me.” The initial and repeat dragon requests
-  both returned HTTP 200. Both visits left the same local NIF (1,019,031 bytes), different
-  from the served mesh (786,858 bytes). Identical appearance does not identify the drawn mesh.
-* Persistent optimized mesh caching is deferred. See the [comparison and reproduction
-  notes](Cop2-cache-investigation.md). The active path prioritizes first-visit collision
-  and can redownload the same optimized NIF. A different local NIF is expected after
-  local generation.
-* On 19 December 2026 the owner built and saved four models on Block Yard with the
-  restored delivery path. Each save produced a placed LOT 14 linked to its own source.
-  COP2 completed all four on the first attempt. The world logged four live switches and
-  the client received four NIF responses (HTTP 200). All four cached NIFs matched the
-  served meshes and had local collision files. Each served NIF and DDS matched its
-  recorded checksum and size. The placed models had no observed DDS request yet.
-
-  | Bricks | Triangles before | Triangles after | Processing seconds |
-  | ---: | ---: | ---: | ---: |
-  | 24 | 9,312 | 1,144 | 3.604 |
-  | 103 | 40,972 | 7,299 | 16.912 |
-  | 295 | 87,419 | 47,021 | 18.637 |
-  | 2 | 472 | 466 | 0.394 |
-
-* On 20 December 2026 the tester confirmed an edit in the unmodified client.
-  "I edited a custom model and everything worked right. The model regenerated properly with a new icon in my inventory."
-  During that session the world switched to the served mesh for model 1152921504606848888.
-  The client downloaded its NIF at 00:34:45 and its DDS at 00:34:47, both with HTTP 200.
-  This verifies an in-session refresh. Cross-session reuse remains a separate check.
-* Browser UI,
-  MySQL runtime, deployment under sustained
-  concurrent load and end-to-end GPU service operation remain unverified. Server HTTP checks
-  alone cannot establish which mesh is drawn or whether the client reuses it.
-
-## Inventory diagnostics
-
-On 20 December 2026 the lab owner requested “Get the diagnostic logging set up on the lab server and I'll let you know when it happens again.”
-
-Set `inventory_trace=1` in worldconfig.ini before starting WorldServer. The setting defaults to off. Remove it or set it to 0 and restart the worlds to disable it. Look for `[inventory]` in the affected world's log. The ms field is Unix time in milliseconds. The world-ready entry confirms the setting was read.
-
-Follow the item ID from the Items or Models bag through slot changes, equip requests and decisions. Loading an inventory also produces add entries. For a custom model, use the pickup or place-request entry to associate its inventory ID with its blueprint. Compare icon-request and icon-manifest-sent with the existing UgcServer Client download entry for that blueprint's DDS file. A cache hit may have no HTTP download. A manifest response alone does not prove the client displayed the icon.
-
-For a failed click, check the requested ID against the current Thinking Cap (LOT 6086) and recent model removals. A missing equip-request only tells us the handler did not record that request. The trace cannot observe client UI events.
