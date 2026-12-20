@@ -154,7 +154,12 @@ were skipped. The original Windows baseline required portability changes.
   | 295 | 87,419 | 47,021 | 18.637 |
   | 2 | 472 | 466 | 0.394 |
 
-* Picking up and editing these models, their inventory icons in game, browser UI,
+* On 20 December 2026 the tester confirmed an edit in the unmodified client.
+  "I edited a custom model and everything worked right. The model regenerated properly with a new icon in my inventory."
+  During that session the world switched to the served mesh for model 1152921504606848888.
+  The client downloaded its NIF at 00:34:45 and its DDS at 00:34:47, both with HTTP 200.
+  This verifies an in-session refresh. Cross-session reuse remains a separate check.
+* Browser UI,
   MySQL runtime, deployment under sustained
   concurrent load and end-to-end GPU service operation remain unverified. Server HTTP checks
   alone cannot establish which mesh is drawn or whether the client reuses it.
