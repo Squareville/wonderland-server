@@ -48,7 +48,14 @@ and runtime data outside Git. Never copy an existing server's credentials into t
 2. Use a separate copy of the unpacked client with project data overlaid. Set
    `client_location` to this directory, `database_type=sqlite` and a private
    `sqlite_database_path`. Keep TCP and UDP services on loopback for local testing.
-   Use distinct ports, including the master links, chat sockets and world range.
+   Use distinct ports for the master links, chat sockets, UGC service and world range.
+   The stock client uses UDP port 1001 for login and ignores AUTHSERVERPORT. If another
+   server already uses 127.0.0.1 on ports 1001 and 1002, first check that 127.0.0.2 is
+   available on both ports. In the isolated authconfig.ini set auth_server_port=1001 and
+   bind_ip=127.0.0.2. This overrides sharedconfig.ini for auth alone. Set the lab client's
+   boot.cfg entry to AUTHSERVERIP=0:127.0.0.2, and fully restart the client. Keep the
+   original world and UGC loopback addresses. Verify the socket owners on both addresses
+   before login. Contacting a different server can produce a game version error.
 3. Use fresh configuration defaults. Run `MasterServer --migrations-only` and verify the
    result before creating disposable accounts. Old databases may run unrelated historical
    migrations including brick normalization. Back up and rehearse any migration separately.
