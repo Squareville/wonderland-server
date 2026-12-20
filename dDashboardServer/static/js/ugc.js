@@ -771,8 +771,6 @@
 
 	function loadPresets() {
 		UgcIconEditor.kinds().then(function (kinds) {
-			// Player models have no shared preset (each is fitted to its icon): only cars and rockets have presets
-			kinds = kinds.filter(function (k) { return k.kind !== 'model'; });
 			$('presetsList').innerHTML = kinds.map(function (k) {
 				var sample = k.sample ? (k.kind === 'model' ? 'model ' + k.sample : 'modules ' + k.sample + (k.sampleBuilds ? ' (' + k.sampleBuilds + ' builds)' : '')) : 'nothing made yet';
 				return '<button type="button" class="btn btn-sm btn-outline-primary text-start" data-preset="' + esc(k.kind) + '"' + (k.sample ? '' : ' disabled') + '>' +

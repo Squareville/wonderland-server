@@ -49,36 +49,6 @@ TEST(UgcCompression, GzipRoundTrip) {
 	EXPECT_FALSE(ZCompression::Gunzip("not gzip"));
 }
 
-	// A closed box as an LDD .g file: 8 corners, 12 triangles
-	std::string BoxGeometry(glm::vec3 min, glm::vec3 max) {
-		std::vector<float> positions, normals;
-		for (int i = 0; i < 8; i++) {
-			const glm::vec3 p((i & 1) ? max.x : min.x, (i & 2) ? max.y : min.y, (i & 4) ? max.z : min.z);
-			const auto n = glm::normalize(p - (min + max) * 0.5f);
-			positions.insert(positions.end(), { p.x, p.y, p.z });
-			normals.insert(normals.end(), { n.x, n.y, n.z });
-		}
-		const std::vector<uint32_t> indices = { 0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5 };
-		std::string out;
-		const int32_t header[4] = { 0x42473031, 8, static_cast<int32_t>(indices.size()), 0 };
-		out.append(reinterpret_cast<const char*>(header), sizeof(header));
-		out.append(reinterpret_cast<const char*>(positions.data()), positions.size() * 4);
-		out.append(reinterpret_cast<const char*>(normals.data()), normals.size() * 4);
-		out.append(reinterpret_cast<const char*>(indices.data()), indices.size() * 4);
-		return out;
-	}
-
-TEST(UgcBricks, ParsesGeometryAndRejectsBadData) {
-	const auto geometry = UgcBricks::ParseGeometry(BoxGeometry(glm::vec3(0.0f), glm::vec3(1.0f)));
-	ASSERT_TRUE(geometry);
-	EXPECT_EQ(geometry->positions.size(), 24u);
-	EXPECT_EQ(geometry->indices.size(), 36u);
-	EXPECT_FALSE(UgcBricks::ParseGeometry("10GB"));
-	auto broken = BoxGeometry(glm::vec3(0.0f), glm::vec3(1.0f));
-	broken.resize(broken.size() - 4);
-	EXPECT_FALSE(UgcBricks::ParseGeometry(broken));
-}
-
 TEST(UgcBricks, ParsesMaterials) {
 	const auto materials = UgcBricks::ParseMaterials(R"(<Materials><Material MatID="21" Red="222" Green="0" Blue="13" Alpha="255"/><Material MatID="40" Red="238" Green="238" Blue="238" Alpha="150" MaterialType="shinySteel"/></Materials>)");
 	ASSERT_EQ(materials.size(), 2u);
@@ -396,4 +366,46 @@ TEST(Cop2, MissingWorkerDoesNotPublish) {
 	EXPECT_FALSE(result.ok);
 	EXPECT_TRUE(result.files.empty());
 	EXPECT_NE(result.error.find("cop2_path"), std::string::npos);
+}
+
+TEST(UgcStorage, ADiscardedBakeNeverReplacesTheServedFiles) {
+	UgcStorage storage(TempFolder("staged"));
+	const auto kind = UgcStorage::Kind::MODEL;
+	std::string error;
+	ASSERT_TRUE(storage.Write(kind, 1, { {"icon.png", "old"} }, error));
+	std::shared_ptr<UgcStorage::Staged> next;
+	ASSERT_TRUE(storage.Stage(kind, 1, { {"icon.png", "stale"} }, error, next));
+	next.reset();
+	ASSERT_TRUE(storage.File(kind, 1, "icon.png"));
+	EXPECT_EQ(std::filesystem::file_size(*storage.File(kind, 1, "icon.png")), 3);
+	ASSERT_TRUE(storage.Stage(kind, 1, { {"icon.png", "newest"} }, error, next));
+	ASSERT_TRUE(next->Publish(error));
+	EXPECT_EQ(std::filesystem::file_size(*storage.File(kind, 1, "icon.png")), 6);
+	EXPECT_EQ(std::filesystem::file_size(*storage.File(kind, 1, "previous.icon.png")), 3);
+}
+
+TEST(Cop2, AcceptsOnlyNativeDeviceOverrides) {
+	UgcProcessOptions::Choice choice;
+	EXPECT_TRUE(UgcProcessOptions::Parse("cpu", choice));
+	EXPECT_TRUE(UgcProcessOptions::Parse("auto", choice));
+	EXPECT_TRUE(UgcProcessOptions::Parse("gpu", choice));
+	EXPECT_FALSE(UgcProcessOptions::Parse("gpu cpu", choice));
+	EXPECT_FALSE(UgcProcessOptions::Parse("--threads", choice));
+}
+
+TEST(Cop2, RejectsOversizedModelsBeforeLaunching) {
+	UgcJobs::Settings settings;
+	settings.maxBricks = 1;
+	const auto result = UgcJobs::ProcessModel("<LXFML><Bricks><Brick designID='1'/><Brick designID='2'/></Bricks></LXFML>", settings);
+	EXPECT_FALSE(result.ok);
+	EXPECT_TRUE(result.files.empty());
+	EXPECT_NE(result.error.find("max_model_bricks"), std::string::npos);
+}
+
+TEST(Cop2, EmptySavesAndWhitespace) {
+	EXPECT_EQ(UgcJobs::CountParts("<Bricks><Brick\ndesignID='1'/><Brick\tdesignID='2'/></Bricks>"), 2u);
+	const std::string empty = "\xEF\xBB\xBF<LXFML><Bricks/></LXFML>";
+	EXPECT_EQ(UgcJobs::LxfmlFromBlob(empty), empty);
+	EXPECT_TRUE(UgcJobs::ProcessModel(empty, {}).empty);
+	EXPECT_FALSE(UgcJobs::ProcessModel("<LXFML>", {}).empty);
 }

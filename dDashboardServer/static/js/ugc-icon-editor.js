@@ -94,7 +94,6 @@
 			if (!d.success) throw new Error(d.error || 'No settings');
 			layers = { kind: d.kind, settings: d.settings, preset: d.preset, own: d.own };
 			$('framingKind').textContent = kindLabel();
-			// Player models have no shared preset: each is fitted to its icon; only its own values change it
 			var shared = d.presets !== false;
 			$('framingSaveType').classList.toggle('d-none', !shared);
 			$('framingResetType').classList.toggle('d-none', !shared);

@@ -5,6 +5,7 @@
 #include "Sd0.h"
 #include "ZCompression.h"
 #include "json.hpp"
+#include "tinyxml2.h"
 #include <random>
 #include <sstream>
 #include <fstream>
@@ -23,7 +24,11 @@ namespace UgcJobs {
 	}
 
 	std::string LxfmlFromBlob(const std::string& blob) {
-		if (blob.starts_with("<?xml") || blob.starts_with("<LXFML")) return blob;
+		std::string_view plain(blob);
+		if (plain.starts_with("\xEF\xBB\xBF")) plain.remove_prefix(3);
+		const auto start = plain.find_first_not_of(" \t\r\n");
+		if (start != plain.npos && plain[start] == '<') return blob;
+		if (plain.size() < 5 || (!plain.starts_with("sd0") && plain.front() != char(0x78))) return {};
 		std::stringstream stream(blob);
 		try {
 			Sd0 sd0(stream);
@@ -34,10 +39,15 @@ namespace UgcJobs {
 	}
 
 	size_t CountParts(std::string_view xml) {
-		size_t count = 0;
-		for (auto i = xml.find("<Part "); i != xml.npos; i = xml.find("<Part ", i + 6)) ++count;
-		if (!count) for (auto i = xml.find("<Brick "); i != xml.npos; i = xml.find("<Brick ", i + 7)) ++count;
-		return count;
+		const auto count = [xml](std::string_view tag) {
+			size_t total = 0;
+			for (auto at = xml.find(tag); at != xml.npos; at = xml.find(tag, at + tag.size())) {
+				const auto next = at + tag.size();
+				if (next < xml.size() && std::string_view(" \t\r\n/>").find(xml[next]) != xml.npos) ++total;
+			}
+			return total;
+		};
+		return std::max(count("<Part"), count("<Brick"));
 	}
 
 	uint64_t EstimateMemory(size_t parts, const Settings&) {
@@ -149,9 +159,20 @@ namespace {
 			} else {
 				const auto xml = LxfmlFromBlob(data);
 				if (xml.empty()) throw std::runtime_error("Cannot decode UGC LXFML");
-				if (settings.maxBricks && CountParts(xml) > settings.maxBricks) throw std::runtime_error("Model exceeds max_model_bricks");
+				const auto parts = CountParts(xml);
+				if (!parts) {
+					tinyxml2::XMLDocument doc;
+					if (doc.Parse(xml.data(), xml.size()) == tinyxml2::XML_SUCCESS) {
+						auto* root = doc.FirstChildElement("LXFML");
+						if (root && (root->FirstChildElement("Bricks") || root->FirstChildElement("Scene"))) {
+							result.empty = true;
+							return result;
+						}
+					}
+				}
+				if (settings.maxBricks && parts > settings.maxBricks) throw std::runtime_error("Model exceeds max_model_bricks");
 				scratch.Write("model.lxfml", xml);
-				args = { "build", path("model.lxfml"), "--optimize", "--output", path("model.nif"), "--icon", path("icon.dds") };
+				args = { "build", path("model.lxfml"), "--optimize", "--unlit", path("before.nif"), "--output", path("model.nif"), "--icon", path("icon.dds") };
 				if (settings.superEmissive) args.push_back("--super-emissive");
 			}
 			scratch.Write("job.toml", Config(settings, values, seed, assembly));
@@ -171,9 +192,18 @@ namespace {
 					result.files["combo.json"] = Json{ {"key", modules->key}, {"buildType", modules->buildType} }.dump();
 				} else if (!redraw) {
 					AddDownload(result.files, "model.nif", scratch.Load("model.nif", "Gamebryo"));
+					result.files["model.noao.nif.gz"] = ZCompression::Gzip(scratch.Load("before.nif", "Gamebryo"));
 					Json stats = report;
+					stats["settings"]["palette"] = "COP2";
+					stats["settings"]["colorVariation"] = report.at("variation");
+					stats["settings"]["ao"] = report.at("settings").at("bake");
 					for (size_t i = 0; i < stats.at("lods").size(); ++i) {
 						auto& lod = stats["lods"][i];
+						lod["lod"] = i;
+						lod["near"] = report.at("ranges").at(i);
+						lod["far"] = report.at("ranges").at(i + 1);
+						lod["vertices"] = report.at("processed").at(i).at("vertices");
+						lod["shapes"] = report.at("shapes").at(i);
 						const auto transparent = lod.at("transparentTriangles").get<uint32_t>();
 						lod["transparent"] = transparent;
 						lod["opaqueBefore"] = lod.at("triangles").get<uint32_t>() - transparent;

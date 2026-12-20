@@ -697,8 +697,8 @@ namespace UgcRoutes {
 					const auto value = UgcSetting(param.setting);
 					settings[param.key] = std::clamp(value ? GeneralUtils::TryParse<float>(*value).value_or(param.defaultValue) : param.defaultValue, param.min, param.max);
 				}
-				JsonSuccess(reply, { { "kind", kind }, { "target", target }, { "settings", settings }, { "preset", kind == UgcIconParams::ModelKind() ? nlohmann::json() : StoredValues(UgcIconParams::KindTarget(kind)) },
-					{ "presets", kind != UgcIconParams::ModelKind() },
+				JsonSuccess(reply, { { "kind", kind }, { "target", target }, { "settings", settings }, { "preset", StoredValues(UgcIconParams::KindTarget(kind)) },
+					{ "presets", true },
 					{ "own", target.empty() ? nlohmann::json(nullptr) : StoredValues(target) } });
 			});
 
@@ -752,9 +752,6 @@ namespace UgcRoutes {
 					bool known = false;
 					for (const auto& entry : IconKinds()) known = known || entry["kind"] == kind;
 					if (!known) return JsonError(reply, eHTTPStatusCode::BAD_REQUEST, "Unknown kind");
-					if (kind == UgcIconParams::ModelKind()) {
-						return JsonError(reply, eHTTPStatusCode::BAD_REQUEST, "Player models have no shared icon preset: each is fitted to its icon. Change one model's icon instead.");
-					}
 					target = UgcIconParams::KindTarget(kind);
 					what = "the " + kind + " icon preset";
 				} else if (body->value("kind", std::string()) == "modular") {
