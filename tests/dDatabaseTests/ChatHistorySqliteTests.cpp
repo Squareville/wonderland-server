@@ -3,6 +3,11 @@
  * migration (MigrationRunner::RunMigrations, as the servers run them), then the IChatLog, IChatFlags and IClientSysInfo
  * methods are checked against what was written. DatabaseParityTests compares the same methods with MySQL when one is set up.
  */
+#include <cstdlib>
+#ifdef _WIN32
+static int setenv(const char* key, const char* value, int) { return _putenv_s(key, value); }
+static int unsetenv(const char* key) { return _putenv_s(key, ""); }
+#endif
 #include <gtest/gtest.h>
 
 #include <algorithm>

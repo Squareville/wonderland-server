@@ -45,3 +45,9 @@ add_custom_target(DashboardAssets ALL
 	COMMENT "Copying DashboardServer static files and templates"
 )
 add_dependencies(DashboardServer DashboardAssets)
+
+if(WIN32)
+	# The rest of the server also links the bundled bcrypt target. Curl needs Windows CNG.
+	find_library(WINDOWS_CNG_LIBRARY NAMES bcrypt REQUIRED)
+	target_link_libraries(DashboardServer "${WINDOWS_CNG_LIBRARY}")
+endif()

@@ -1,4 +1,4 @@
-#include "Locale.h"
+#include "DashboardLocale.h"
 #include "Game.h"
 #include "tinyxml2.h"
 #include "Logger.h"

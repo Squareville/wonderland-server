@@ -1,3 +1,4 @@
+#include "DashboardTime.h"
 #include "DashboardRoutes.h"
 #include "GameText.h"
 #include "RouteUtils.h"
@@ -214,7 +215,7 @@ namespace {
 			if (!entry.is_regular_file(ec) || entry.path().extension() != ".log") continue;
 			const auto stem = entry.path().stem().string();
 			const auto written = std::chrono::duration_cast<std::chrono::seconds>(
-				std::filesystem::file_time_type::clock::to_sys(entry.last_write_time(ec)).time_since_epoch()).count();
+				DashboardTime::ToSystem(entry.last_write_time(ec)).time_since_epoch()).count();
 			// <Server>_<start time>; world servers are WorldServer_<zone>_<clone>_<instance>_<start time> (older files:
 			// WorldServer_<zone>_<instance>_<start time>) and are grouped by zone alone; the file names still show the rest
 			auto server = stem.substr(0, stem.rfind('_'));

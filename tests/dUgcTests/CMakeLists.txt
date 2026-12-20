@@ -1,6 +1,6 @@
 add_executable(dUgcTests "UgcTests.cpp")
 target_include_directories(dUgcTests PRIVATE "${PROJECT_SOURCE_DIR}/dDatabase/GameDatabase/ITables")
-target_link_libraries(dUgcTests ${COMMON_LIBRARIES} dUgc GTest::gtest_main)
+target_link_libraries(dUgcTests ${COMMON_LIBRARIES} dUgc GTest::gtest_main dCommon raknet)
 gtest_discover_tests(dUgcTests)
 target_compile_definitions(dUgcTests PRIVATE UGC_POSE_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/ugc-pose-fixture.json")
 

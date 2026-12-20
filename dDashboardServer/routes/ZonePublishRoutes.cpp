@@ -36,6 +36,10 @@
 #include "eHTTPMethod.h"
 #include "master/WorldFiles.h"
 
+#ifdef DELETE
+#undef DELETE
+#endif
+
 using namespace RouteUtils;
 using ZoneEditLock::eReload;
 using ZoneEditLock::eResult;

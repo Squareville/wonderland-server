@@ -12,7 +12,7 @@
 #include <cstdint>
 
 // CPPLinq
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(NOMINMAX)
 #define NOMINMAX
 // windows.h has min and max macros that breaks cpplinq
 #endif

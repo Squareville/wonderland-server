@@ -15,7 +15,7 @@ using namespace RouteUtils;
 
 namespace {
 	constexpr size_t MAX_MESSAGES = 100;   // flagged at once
-	constexpr uint32_t CONTEXT = 10;        // messages kept before and after
+	constexpr uint32_t FLAG_CONTEXT_SIZE = 10;        // messages kept before and after
 	constexpr size_t MAX_NOTE = 2000;
 
 	int64_t Now() { return static_cast<int64_t>(std::time(nullptr)); }
@@ -93,12 +93,12 @@ void ChatFlagRoutes::RegisterRoutes() {
 			auto beforeQuery = ChatHistory::ConversationQuery(flagged.front(), access);
 			beforeQuery.beforeId = flagged.front().id;
 			beforeQuery.newestFirst = true;
-			beforeQuery.limit = CONTEXT;
+			beforeQuery.limit = FLAG_CONTEXT_SIZE;
 			auto before = Database::Get()->GetChatMessages(beforeQuery);
 			std::reverse(before.begin(), before.end());
 			auto afterQuery = ChatHistory::ConversationQuery(flagged.front(), access);
 			afterQuery.afterId = flagged.back().id;
-			afterQuery.limit = CONTEXT;
+			afterQuery.limit = FLAG_CONTEXT_SIZE;
 			const auto after = Database::Get()->GetChatMessages(afterQuery);
 			// Messages between the first and last flagged one that weren't picked stay in the copy too
 			auto betweenQuery = ChatHistory::ConversationQuery(flagged.front(), access);

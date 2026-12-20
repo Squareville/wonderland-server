@@ -1417,7 +1417,8 @@ int ShutdownSequence(int32_t signal) {
 	}
 
 	if (!Game::im) {
-		FinalizeShutdown(EXIT_FAILURE);
+		// At normal atexit (including migrations-only), preserve main's return code.
+		return FinalizeShutdown(signal == -1 ? EXIT_SUCCESS : signal);
 	}
 
 	LiveUpdateCoordinator::Abort("Master is shutting down");

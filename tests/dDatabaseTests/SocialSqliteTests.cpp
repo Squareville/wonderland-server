@@ -158,10 +158,12 @@ TEST_F(SocialSqlite, UpdatingAScoreCountsAPlay) {
 
 // UpdateScore without countPlay (a second save of the same play) changes the score but not timesPlayed
 TEST_F(SocialSqlite, UpdatingAScoreWithoutAPlay) {
-	db->SaveScore(ANN, GAME_B, { 5.0f, 0.0f, 0.0f });
-	db->UpdateScore(ANN, GAME_B, { 9.0f, 0.0f, 0.0f }, false);
-	EXPECT_EQ(db->GetPlayerScore(ANN, GAME_B)->primaryScore, 9.0f);
-	const auto entries = db->GetDescendingLeaderboard(GAME_B);
+	// The suite shares a database. Keep this play independent of GAME_B above.
+	constexpr uint32_t singlePlay = 910004;
+	db->SaveScore(ANN, singlePlay, { 5.0f, 0.0f, 0.0f });
+	db->UpdateScore(ANN, singlePlay, { 9.0f, 0.0f, 0.0f }, false);
+	EXPECT_EQ(db->GetPlayerScore(ANN, singlePlay)->primaryScore, 9.0f);
+	const auto entries = db->GetDescendingLeaderboard(singlePlay);
 	ASSERT_EQ(entries.size(), 1u);
 	EXPECT_EQ(entries[0].numTimesPlayed, 1u);
 }

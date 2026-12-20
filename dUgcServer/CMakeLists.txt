@@ -32,4 +32,4 @@ target_include_directories(UgcServer PRIVATE
 )
 
 target_compile_definitions(UgcServer PRIVATE PROJECT_VERSION="\"${PROJECT_VERSION}\"")
-target_link_libraries(UgcServer ${COMMON_LIBRARIES} dWeb dServer dUgc)
+target_link_libraries(UgcServer ${COMMON_LIBRARIES} dWeb dServer dUgc dCommon raknet)

@@ -5,7 +5,7 @@
 #include <map>
 
 #include "HTTPContext.h"
-#include "Locale.h"
+#include "DashboardLocale.h"
 #include "LocaleText.h"
 
 namespace {

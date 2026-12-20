@@ -5,7 +5,7 @@
 
 #include "GameText.h"
 #include "HTTPContext.h"
-#include "Locale.h"
+#include "DashboardLocale.h"
 #include "../TestTempDir.h"
 
 using namespace GameText;

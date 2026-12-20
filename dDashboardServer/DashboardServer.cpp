@@ -26,7 +26,7 @@
 #include "BitStreamUtils.h"
 #include "dCommonVars.h"
 #include "Diagnostics.h"
-#include "Locale.h"
+#include "DashboardLocale.h"
 #include "GameText.h"
 #include "Web.h"
 #include "Server.h"

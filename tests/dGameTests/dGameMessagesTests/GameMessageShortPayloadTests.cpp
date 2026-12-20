@@ -23,8 +23,10 @@
 #include <gtest/gtest.h>
 
 #include <fstream>
+#ifdef __linux__
 #include <sys/resource.h>
 #include <unistd.h>
+#endif
 #include <functional>
 #include <random>
 #include <set>
@@ -122,6 +124,7 @@ namespace {
 
 	// A message that trusts a length a client sent would allocate gigabytes: while the checks run the address space is
 	// capped just above what the process uses, so that shows as an exception (a failure) and not as an out of memory kill
+#ifdef __linux__
 	class AddressSpaceCap {
 	public:
 		AddressSpaceCap() {
@@ -137,6 +140,7 @@ namespace {
 	private:
 		rlimit m_Old{};
 	};
+#endif
 
 	struct Case {
 		std::string name;
@@ -169,6 +173,10 @@ TEST_F(GameMessageShortPayloadTests, TheTableHasEveryMessage) {
 }
 
 TEST_F(GameMessageShortPayloadTests, EveryMessageRefusesShortPayloadsAndSurvivesAnyBytes) {
+#ifdef __linux__
 	const AddressSpaceCap cap;
 	for (const auto& entry : Cases()) entry.check();
+#else
+	GTEST_SKIP() << "The address-space guard requires Linux /proc and RLIMIT_AS";
+#endif
 }

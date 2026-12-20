@@ -7,6 +7,10 @@
 #include <vector>
 #include <memory>
 #include "mongoose.h"
+#ifdef _WIN32
+// Mongoose defines this C keyword as a macro which breaks the OpenSSL headers.
+#undef restrict
+#endif
 #include "json_fwd.hpp"
 #include "eHTTPStatusCode.h"
 #include "HTTPContext.h"

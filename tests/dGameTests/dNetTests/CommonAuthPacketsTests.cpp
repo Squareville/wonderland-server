@@ -1,3 +1,8 @@
+#include <cstdlib>
+#ifdef _WIN32
+static int setenv(const char* key, const char* value, int) { return _putenv_s(key, value); }
+static int unsetenv(const char* key) { return _putenv_s(key, ""); }
+#endif
 #include "AuthPackets.h"
 #include "BuildInfo.h"
 #include "ClientPackets.h"

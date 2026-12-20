@@ -1,3 +1,4 @@
+#include "DashboardTime.h"
 #include "LogBundle.h"
 
 #include <algorithm>
@@ -62,7 +63,7 @@ namespace {
 		std::error_code ec;
 		const auto time = fs::last_write_time(path, ec);
 		if (ec) return 0;
-		return std::chrono::duration_cast<std::chrono::seconds>(std::filesystem::file_time_type::clock::to_sys(time).time_since_epoch()).count();
+		return std::chrono::duration_cast<std::chrono::seconds>(DashboardTime::ToSystem(time).time_since_epoch()).count();
 	}
 
 	bool Matches(const LogBundle::LogName& name, const LogBundle::Filter& filter) {

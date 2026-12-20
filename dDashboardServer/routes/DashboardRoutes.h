@@ -2,6 +2,6 @@
 
 #include "json.hpp"
 
-class HTTPContext;
+struct HTTPContext;
 
 void RegisterDashboardRoutes();

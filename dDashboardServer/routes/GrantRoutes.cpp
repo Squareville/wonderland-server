@@ -40,7 +40,11 @@ namespace {
 	std::string UtcTime(int64_t time) {
 		const auto seconds = static_cast<std::time_t>(time);
 		std::tm tm{};
+#ifdef _WIN32
+		gmtime_s(&tm, &seconds);
+#else
 		gmtime_r(&seconds, &tm);
+#endif
 		char text[32];
 		std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M UTC", &tm);
 		return text;
