@@ -101,12 +101,14 @@ void MySQLDatabase::DeleteUgcModelData(const LWOOBJID& modelId) {
 	ExecuteDelete("DELETE FROM ugc WHERE id = ?;", modelId);
 	ExecuteDelete("DELETE FROM properties_contents WHERE ugc_id = ?;", modelId);
 	ExecuteDelete("DELETE FROM ugc_unsplit WHERE id NOT IN (SELECT unsplit_id FROM ugc WHERE unsplit_id IS NOT NULL);");
+	ExecuteDelete("DELETE FROM ugc_file_checksums WHERE kind = 0 AND storage_id = ?;", modelId);
 }
 
 void MySQLDatabase::UpdateUgcModelData(const LWOOBJID& modelId, std::stringstream& lxfml, const int64_t processAfter) {
 	const std::istream stream(lxfml.rdbuf());
 	// The UGC server makes the model's files again
 	ExecuteUpdate("UPDATE ugc SET lxfml = ?, is_optimized = 0, process_attempts = 0, process_error = '', process_after = ?, queued = 1 WHERE id = ?;", &stream, processAfter, modelId);
+	ExecuteDelete("DELETE FROM ugc_file_checksums WHERE kind = 0 AND storage_id = ?;", modelId);
 }
 
 std::optional<IUgc::Model> MySQLDatabase::GetUgcModel(const LWOOBJID ugcId) {
@@ -137,6 +139,13 @@ std::vector<IUgc::PendingModel> MySQLDatabase::GetUgcModelsToProcess(const uint3
 		model.options = std::string(result->getString("process_options").c_str());
 	}
 	return models;
+}
+
+bool MySQLDatabase::ClaimUgcResult(LWOOBJID id, std::string_view source, uint32_t attempts, std::string_view options) {
+	std::istringstream stream{ std::string(source) };
+	return ExecuteUpdate("UPDATE ugc SET process_attempts = process_attempts + 1 "
+		"WHERE id = ? AND is_optimized = 0 AND process_attempts = ? AND process_options = ? AND lxfml = ?;",
+		id, attempts, options, static_cast<const std::istream*>(&stream)) == 1;
 }
 
 void MySQLDatabase::SetUgcModelProcessed(const LWOOBJID id, const eProcessState state, const uint32_t attempts, const std::string_view error, const bool bakeAo) {

@@ -511,6 +511,7 @@ private:
 	std::optional<std::string> GetUgcIconSettings(const std::string_view target) override { return std::nullopt; }
 	void SetUgcIconSettings(const std::string_view target, const std::string_view params) override {}
 	void DeleteUgcIconSettings(const std::string_view target) override {}
+	bool ClaimUgcResult(LWOOBJID id, std::string_view source, uint32_t attempts, std::string_view options) override { return false; }
 	void SetUgcModelProcessed(const LWOOBJID id, const eProcessState state, const uint32_t attempts, const std::string_view error, const bool bakeAo) override {}
 	void SetUgcModelStats(const LWOOBJID id, const uint32_t bricks, const uint32_t triangles, const uint32_t trianglesBefore) override {}
 	void SetUgcFileChecksum(const eFileOwner owner, const LWOOBJID storageId, const std::string_view file, const std::string_view md5, const uint32_t size) override {}

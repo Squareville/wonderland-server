@@ -202,7 +202,8 @@ private:
 		bool iconOnly{};
 		double iconChangeMs{};           // an icon drawn again: how much longer it took than the icon made before
 		std::vector<Checksum> checksums; // of the files written that the client downloads as sd0
-		std::string fallback;            // toolbox-blender was asked for but can't be used: why (made natively)
+		std::string source, options;
+		std::shared_ptr<UgcStorage::Staged> staged;
 	};
 
 	// Main thread: records the checksums of an item's files (ugc_file_checksums)

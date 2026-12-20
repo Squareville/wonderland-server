@@ -403,3 +403,25 @@ TEST_F(UgcSqlite, ModularBuildRecordsItsCreator) {
 	}
 	EXPECT_TRUE(found);
 }
+
+TEST_F(UgcSqlite, StaleBakesCannotWinAgainstASaveOrDeletion) {
+	auto pending = db->GetUgcModel(UGC_A1);
+	ASSERT_TRUE(pending);
+	auto original = pending->lxfmlData.str();
+	db->SetUgcFileChecksum(IUgc::eFileOwner::MODEL, UGC_A1, "model.nif", "11111111111111111111111111111111", 10);
+	std::string source("changed\0model", 13);
+	std::stringstream updated(source);
+	db->UpdateUgcModelData(UGC_A1, updated, 0);
+	EXPECT_FALSE(db->GetUgcFileChecksum(UGC_A1, "model.nif"));
+	EXPECT_FALSE(db->ClaimUgcResult(UGC_A1, original, 0, ""));
+	EXPECT_FALSE(db->ClaimUgcResult(UGC_A1, source, 0, "gpu"));
+	{
+		DatabaseTransaction tx(*db);
+		ASSERT_TRUE(db->ClaimUgcResult(UGC_A1, source, 0, ""));
+		EXPECT_FALSE(db->ClaimUgcResult(UGC_A1, source, 0, ""));
+	}
+	EXPECT_EQ(db->GetUgcModel(UGC_A1)->lxfmlData.str(), source);
+	EXPECT_TRUE(db->ClaimUgcResult(UGC_A1, source, 0, ""));
+	db->DeleteUgcModelData(UGC_A1);
+	EXPECT_FALSE(db->ClaimUgcResult(UGC_A1, source, 1, ""));
+}

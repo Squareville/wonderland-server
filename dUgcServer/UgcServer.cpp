@@ -166,28 +166,22 @@ namespace {
 		reply.status = eHTTPStatusCode::OK;
 		reply.file = path->string();
 		reply.contentType = type;
-		reply.headers.push_back("Cache-Control: public, max-age=3600");
+		reply.headers.push_back("Cache-Control: no-cache");
 		if (crossOrigin) reply.headers.push_back("Access-Control-Allow-Origin: *");
 	}
 
 	/**
 	 * A model's LXFML straight from its ugc row (it needs no making, so it's never waited for or evicted): gzip
-	 * compressed, or its .checksum. The last few are kept in memory.
+	 * compressed, or its .checksum.
 	 */
 	void ServeLxfml(HTTPReply& reply, LWOOBJID id, bool gz) {
-		static std::map<LWOOBJID, std::pair<std::string, std::string>> cache; // id -> (gz, checksum); main thread only
-		auto it = cache.find(id);
-		if (it == cache.end()) {
-			const auto model = Database::Get()->GetUgcModel(id);
-			const auto lxfml = model ? UgcJobs::LxfmlFromBlob(model->lxfmlData.str()) : std::string();
-			if (lxfml.empty()) return NotFound(reply);
-			if (cache.size() >= 64) cache.erase(cache.begin());
-			it = cache.emplace(id, std::pair{ ZCompression::Gzip(lxfml), UgcFormats::ChecksumXml(lxfml) }).first;
-		}
+		const auto model = Database::Get()->GetUgcModel(id);
+		const auto lxfml = model ? UgcJobs::LxfmlFromBlob(model->lxfmlData.str()) : std::string();
+		if (lxfml.empty()) return NotFound(reply);
 		reply.status = eHTTPStatusCode::OK;
 		reply.contentType = gz ? eContentType::APPLICATION_OCTET_STREAM : eContentType::TEXT_PLAIN;
-		reply.message = gz ? it->second.first : it->second.second;
-		reply.headers.push_back("Cache-Control: public, max-age=60");
+		reply.message = gz ? ZCompression::Gzip(lxfml) : UgcFormats::ChecksumXml(lxfml);
+		reply.headers.push_back("Cache-Control: no-cache");
 	}
 
 	/**
@@ -251,20 +245,14 @@ namespace {
 		if (!id || number.empty() || GeneralUtils::TryParse<uint64_t>(bucket) != *id % 1000) return;
 		const auto blueprint = static_cast<LWOOBJID>(*id);
 		if (extension == ".lxfml") {
-			// Straight from the ugc row, like the 3D services download; the last few are kept
-			static std::map<LWOOBJID, std::string> cache; // main thread only
-			auto it = cache.find(blueprint);
-			if (it == cache.end()) {
-				const auto model = Database::Get()->GetUgcModel(blueprint);
-				const auto lxfml = model ? UgcJobs::LxfmlFromBlob(model->lxfmlData.str()) : std::string();
-				if (lxfml.empty()) return;
-				if (cache.size() >= 64) cache.erase(cache.begin());
-				it = cache.emplace(blueprint, Sd0::Compress(lxfml)).first;
-			}
+			// A save can reuse the same blueprint ID. An ID-only cache would serve stale edits.
+			const auto model = Database::Get()->GetUgcModel(blueprint);
+			const auto lxfml = model ? UgcJobs::LxfmlFromBlob(model->lxfmlData.str()) : std::string();
+			if (lxfml.empty()) return;
 			reply.status = eHTTPStatusCode::OK;
 			reply.contentType = eContentType::APPLICATION_OCTET_STREAM;
-			reply.message = it->second;
-			reply.headers.push_back("Cache-Control: public, max-age=60");
+			reply.message = Sd0::Compress(lxfml);
+			reply.headers.push_back("Cache-Control: no-cache");
 		} else if (extension == ".nif") {
 			ServeFile(reply, UgcStorage::Kind::MODEL, blueprint, "model.nif.sd0", eContentType::APPLICATION_OCTET_STREAM, false);
 		} else if (extension == ".dds") {
@@ -579,7 +567,7 @@ int main(int argc, char** argv) {
 	processorConfig.pollBatch = std::max<uint32_t>(Setting<uint32_t>("poll_batch", 32), 1);
 	processorConfig.maxAttempts = std::max<uint32_t>(Setting<uint32_t>("max_attempts", 3), 1);
 	processorConfig.maxStorageBytes = Setting<uint64_t>("ugc_max_storage_mb", 2048) * 1024 * 1024;
-	const auto threads = Setting<uint32_t>("worker_threads", 0);
+	const auto threads = Setting<uint32_t>("worker_threads", 1);
 	processorConfig.threads = std::clamp(threads, 1u, std::max(1u, std::thread::hardware_concurrency()));
 	UgcProcessor processor(processorConfig, storage, ReadSettings());
 	processor.Configure(ReadSettings(), ReadLimits());

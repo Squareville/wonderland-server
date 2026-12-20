@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +30,16 @@ public:
 
 	// A file of an item, if it is there; `name` must be one of the names the server writes
 	std::optional<std::filesystem::path> File(Kind kind, LWOOBJID id, const std::string& name) const;
+
+	// Workers write the heavy files off-thread. Only a current database request may publish them.
+	class Staged {
+		friend class UgcStorage;
+		std::filesystem::path temporary, folder;
+	public:
+		~Staged();
+		bool Publish(std::string& error);
+	};
+	std::optional<uint64_t> Stage(Kind kind, LWOOBJID id, const Files& files, std::string& error, std::shared_ptr<Staged>& staged) const;
 
 	// Replaces an item's files with `files`; the bytes written, nullopt (and `error`) on failure
 	std::optional<uint64_t> Write(Kind kind, LWOOBJID id, const Files& files, std::string& error) const;

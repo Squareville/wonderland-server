@@ -315,11 +315,12 @@ void UgcProcessor::Worker() {
 			done.outcome.ok = false;
 			done.outcome.error = std::string("crashed: ") + ex.what();
 		}
-		job.blob.clear();
-		job.blob.shrink_to_fit();
+		done.source = std::move(job.blob);
+		done.options = std::move(job.options);
 		if (done.outcome.ok) {
 			std::string error;
-			const auto bytes = job.iconOnly ? m_Storage.Update(job.kind, job.id, done.outcome.files, error) : m_Storage.Write(job.kind, job.id, done.outcome.files, error);
+			const auto bytes = job.iconOnly ? m_Storage.Update(job.kind, job.id, done.outcome.files, error)
+				: m_Storage.Stage(job.kind, job.id, done.outcome.files, error, done.staged);
 			if (bytes) {
 				done.bytes = *bytes;
 				// The checksums of what the client downloads as sd0, for the main thread to store (the worlds answer
@@ -395,11 +396,10 @@ void UgcProcessor::Poll() {
 	else models = Database::Get()->GetUgcModelsToProcess(buildLimit, true, limits.queuedOnly);
 	for (auto& model : models) {
 		if (m_InFlight.contains({ Kind::MODEL, model.id })) continue;
-		Job job{ Kind::MODEL, model.id, model.attempts, UgcJobs::LxfmlFromBlob(model.lxfml) };
+		Job job{ Kind::MODEL, model.id, model.attempts, std::move(model.lxfml) };
 		job.priority = model.priority;
 		job.options = std::move(model.options);
-		if (job.blob.empty()) job.blob = std::move(model.lxfml); // the worker reports it can't be read
-		job.parts = UgcJobs::CountParts(job.blob);
+		job.parts = UgcJobs::CountParts(UgcJobs::LxfmlFromBlob(job.blob));
 		job.iconValues = IconValues(UgcIconParams::ModelKind(), UgcIconParams::ModelTarget(model.id));
 		job.memory = UgcJobs::EstimateMemory(job.parts, settings);
 		jobs.push_back(std::move(job));
@@ -518,13 +518,30 @@ void UgcProcessor::Collect() {
 		std::lock_guard lock(m_Mutex);
 		finished.swap(m_Done);
 	}
-	for (const auto& done : finished) {
+	for (auto& done : finished) {
+		std::optional<DatabaseTransaction> tx;
+		if (done.kind == Kind::MODEL && done.iconOnly) {
+			const auto info = Database::Get()->GetUgcProcessInfo(done.id);
+			if (!info || info->state != IUgc::eProcessState::DONE) {
+				m_InFlight.erase({ done.kind, done.id });
+				continue;
+			}
+		}
+		if (done.kind == Kind::MODEL && !done.iconOnly) {
+			tx.emplace(*Database::Get());
+			if (!Database::Get()->ClaimUgcResult(done.id, done.source, done.attempts, done.options)) {
+				m_InFlight.erase({ done.kind, done.id });
+				continue; // Deleted or superseded. Discard staged files and leave the new request pending.
+			}
+		}
+		if (done.staged && !done.staged->Publish(done.outcome.error)) done.outcome.ok = false;
 		// done.id is the model, or the combination
 		if (done.outcome.ok) StoreChecksums(done.kind, done.id, done.checksums);
 		if (done.kind == Kind::MODEL) {
 			m_InFlight.erase({ done.kind, done.id });
 			if (!done.iconOnly) {
 				Record(done);
+				tx->Commit();
 				continue;
 			}
 			if (done.outcome.ok && done.iconChangeMs != 0.0) RecordIconTime(done.id, done.iconChangeMs);
@@ -602,6 +619,10 @@ void UgcProcessor::Backfill() {
 		const auto entry = m_BackfillItems.front();
 		m_BackfillItems.pop_front();
 		if (m_InFlight.contains({ entry.kind, entry.id }) || (entry.kind == Kind::MODULAR && m_ComboJobs.contains(entry.id))) continue;
+		if (entry.kind == Kind::MODEL) {
+			const auto info = Database::Get()->GetUgcProcessInfo(entry.id);
+			if (!info || info->state != IUgc::eProcessState::DONE) continue;
+		}
 		// Only the icon: it is small (a model's .nif isn't asked for without 3D services and gets its sd0 when made again)
 		const auto checksumFile = m_Storage.File(entry.kind, entry.id, "icon.dds.checksum");
 		if (!checksumFile) continue;
@@ -662,13 +683,14 @@ UgcProcessor::Availability UgcProcessor::Request(Kind kind, LWOOBJID id) {
 	if (m_InFlight.contains({ kind, id })) return Availability::QUEUED;
 	const auto storageId = StorageId(kind, id);
 	if (kind == Kind::MODULAR && m_ComboJobs.contains(storageId)) return Availability::QUEUED;
-	if (storageId != 0 && m_Storage.File(kind, storageId, "icon.png")) {
+	// Old files may still exist after a save or deletion. Only advertise completed rows.
+	const auto info = kind == Kind::MODEL ? Database::Get()->GetUgcProcessInfo(id) : Database::Get()->GetModularBuildProcessInfo(id);
+	if (info && info->state == IUgc::eProcessState::DONE && storageId != 0 && m_Storage.File(kind, storageId, "icon.png")) {
 		m_Storage.Touch(kind, storageId);
 		return Availability::READY;
 	}
-	if (const auto it = m_Recent.find({ kind, id }); it != m_Recent.end()) return it->second.second;
+	if (info && info->state == IUgc::eProcessState::PENDING && m_Recent.contains({ kind, id })) return Availability::QUEUED;
 
-	const auto info = kind == Kind::MODEL ? Database::Get()->GetUgcProcessInfo(id) : Database::Get()->GetModularBuildProcessInfo(id);
 	Availability answer = Availability::UNKNOWN;
 	// Failed, or nothing to make (no bricks): 404, as for HKX, so the client doesn't wait
 	if (info && info->state != IUgc::eProcessState::FAILED && info->state != IUgc::eProcessState::EMPTY) {
@@ -735,11 +757,7 @@ nlohmann::json UgcProcessor::Status() const {
 
 UgcIconParams::Values UgcProcessor::IconValues(const std::string& kind, const std::string& itemTarget) {
 	UgcIconParams::Values values;
-	// Player models have no shared preset: every one is a different size and shape, so each is fitted to the icon from
-	// the defaults, and only its own settings change it. Cars and rockets of a build type share a preset.
-	if (kind != UgcIconParams::ModelKind()) {
-		if (const auto preset = Database::Get()->GetUgcIconSettings(UgcIconParams::KindTarget(kind))) values = UgcIconParams::Parse(*preset);
-	}
+	if (const auto preset = Database::Get()->GetUgcIconSettings(UgcIconParams::KindTarget(kind))) values = UgcIconParams::Parse(*preset);
 	if (const auto own = Database::Get()->GetUgcIconSettings(itemTarget)) {
 		for (const auto& [key, value] : UgcIconParams::Parse(*own)) values[key] = value;
 	}
@@ -833,6 +851,8 @@ size_t UgcProcessor::RegenerateIcons(const std::string& kind) {
 	for (const auto& entry : m_Storage.List()) {
 		if (models) {
 			if (entry.kind != Kind::MODEL || m_InFlight.contains({ Kind::MODEL, entry.id }) || (!m_Storage.File(Kind::MODEL, entry.id, "model.nif.gz") && !m_Storage.File(Kind::MODEL, entry.id, "model.nif"))) continue;
+			const auto info = Database::Get()->GetUgcProcessInfo(entry.id);
+			if (!info || info->state != IUgc::eProcessState::DONE) continue;
 			Job job{ Kind::MODEL, entry.id, 0 };
 			job.iconOnly = true;
 			job.iconValues = IconValues(kind, UgcIconParams::ModelTarget(entry.id));

@@ -102,6 +102,9 @@ public:
 	// Records an attempt: the new state, how many attempts there have been, why it failed (empty when it didn't) and
 	// whether lighting was baked in; processed_at becomes now. Once it isn't pending any more, the priority and the
 	// processing options staff picked for it are cleared.
+	// Within the publication transaction only. Reserve the attempt if this exact source and
+	// request are still pending. A concurrent edit either wins first or invalidates us after commit.
+	virtual bool ClaimUgcResult(LWOOBJID id, std::string_view source, uint32_t attempts, std::string_view options) = 0;
 	virtual void SetUgcModelProcessed(const LWOOBJID id, const eProcessState state, const uint32_t attempts, const std::string_view error, const bool bakeAo) = 0;
 
 	// What the UGC server counted when it made a model: its bricks and the most detailed mesh's triangles, after and

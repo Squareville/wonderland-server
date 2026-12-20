@@ -13,11 +13,11 @@ namespace {
 		"model.lxfml.gz", "model.lxfml.checksum",
 		"icon.dds.gz", "icon.dds.checksum", "icon.dds.sd0", "icon.png",
 		"model.noao.nif", "model.noao.nif.gz", "stats.json", "combo.json",
-		"previous.icon.png", "previous.model.nif.gz", "previous.stats.json",
+		"previous.icon.png", "previous.model.nif.gz", "previous.model.noao.nif.gz", "previous.stats.json",
 	};
 
 	// What of the files made before is kept when an item is made again, for comparing (as previous.<name>)
-	constexpr std::array KEPT_FILES = { "icon.png", "model.nif.gz", "stats.json" };
+	constexpr std::array KEPT_FILES = { "icon.png", "model.nif.gz", "model.noao.nif.gz", "stats.json" };
 
 	const char* KindFolder(UgcStorage::Kind kind) {
 		return kind == UgcStorage::Kind::MODEL ? "models" : "modular";
@@ -49,6 +49,13 @@ std::optional<std::filesystem::path> UgcStorage::File(Kind kind, LWOOBJID id, co
 }
 
 std::optional<uint64_t> UgcStorage::Write(Kind kind, LWOOBJID id, const Files& files, std::string& error) const {
+	std::shared_ptr<Staged> staged;
+	auto bytes = Stage(kind, id, files, error, staged);
+	if (!bytes || !staged->Publish(error)) return std::nullopt;
+	return bytes;
+}
+
+std::optional<uint64_t> UgcStorage::Stage(Kind kind, LWOOBJID id, const Files& files, std::string& error, std::shared_ptr<Staged>& staged) const {
 	const auto folder = Folder(kind, id);
 	const auto temporary = folder.parent_path() / (".tmp-" + folder.filename().string() + "-" + RandomSuffix());
 	std::error_code code;
@@ -61,6 +68,7 @@ std::optional<uint64_t> UgcStorage::Write(Kind kind, LWOOBJID id, const Files& f
 	for (const auto& [name, data] : files) {
 		std::ofstream out(temporary / name, std::ios::binary | std::ios::trunc);
 		out.write(data.data(), static_cast<std::streamsize>(data.size()));
+		out.close();
 		if (!out) {
 			error = "could not write " + (temporary / name).string();
 			std::filesystem::remove_all(temporary, code);
@@ -76,18 +84,36 @@ std::optional<uint64_t> UgcStorage::Write(Kind kind, LWOOBJID id, const Files& f
 			code.clear();
 		}
 	}
+	staged = std::make_shared<Staged>();
+	staged->folder = folder;
+	staged->temporary = temporary;
+	return bytes;
+}
+
+UgcStorage::Staged::~Staged() {
+	std::error_code ignored;
+	if (!temporary.empty()) std::filesystem::remove_all(temporary, ignored);
+}
+
+bool UgcStorage::Staged::Publish(std::string& error) {
+	std::error_code code;
 	// Swap the old folder out and the new one in; the old one is deleted after
 	const auto old = folder.parent_path() / (".old-" + folder.filename().string() + "-" + RandomSuffix());
 	const bool hadOld = std::filesystem::exists(folder, code);
 	if (hadOld) std::filesystem::rename(folder, old, code);
+	if (code) {
+		error = "could not preserve the previous files: " + code.message();
+		return false;
+	}
 	std::filesystem::rename(temporary, folder, code);
 	if (code) {
 		error = "could not move the files into " + folder.string() + ": " + code.message();
-		std::filesystem::remove_all(temporary, code);
-		return std::nullopt;
+		if (hadOld) std::filesystem::rename(old, folder, code);
+		return false;
 	}
+	temporary.clear();
 	if (hadOld) std::filesystem::remove_all(old, code);
-	return bytes;
+	return true;
 }
 
 std::optional<uint64_t> UgcStorage::Update(Kind kind, LWOOBJID id, const Files& files, std::string& error) const {
@@ -110,6 +136,7 @@ std::optional<uint64_t> UgcStorage::Update(Kind kind, LWOOBJID id, const Files& 
 		{
 			std::ofstream out(aside, std::ios::binary | std::ios::trunc);
 			out.write(data.data(), static_cast<std::streamsize>(data.size()));
+			out.close();
 			if (!out) {
 				error = "could not write " + aside.string();
 				std::filesystem::remove(aside, code);
