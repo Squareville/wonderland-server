@@ -325,8 +325,9 @@ serving), the worlds:
   The server neither stores nor produces collision files. Disable the flag to restore the usual source response.
   This experiment assumes a new blueprint ID for changed geometry. A valid 0 response cannot detect stale local
   collision for a reused ID. A Windows 1.10.64 restart test reused all four optimized meshes without another NIF
-  request (see docs/Cop2.md). Keep this setting experimental until first-visit collision
-  is verified for newly built models.
+  request (see docs/Cop2.md). Keep this setting off by default. A new model allowed
+  movement through it even after a successful local collision build and mesh refresh.
+  Leaving and re-entering the property restored collision without restarting the game.
 * **Any model file of a model that isn't made** (e.g. a model someone else just placed, or `ugc_manifest_models=0`):
   the model's LXFML to that client (once per 10 seconds for the three requests), which builds it itself, so a model is
   never left waiting. A blueprint that isn't a player model gets valid 0.

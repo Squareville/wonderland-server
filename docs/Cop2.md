@@ -147,8 +147,12 @@ were skipped. The original Windows baseline required portability changes.
   completely, starting a new process and visiting the same clone, all four models were
   visible. The UGC log recorded zero further NIF requests. Both hashes and modification
   times were unchanged for all four NIFs and all four local collision files. Movement
-  against the pedestal and the new model was constrained after restart. Collision on
-  the new model during the first visit was inconclusive. Retest it before rollout.
+  against the pedestal and the new model was constrained after restart. A separate
+  comparison in clone 3 placed matching three-brick models 20 units apart, one fresh
+  and one cached. On the first visit the player crossed the fresh model even after the
+  delayed switch. The cached model stopped movement at X = -16.171. After leaving and
+  returning in the same process both blocked movement at X approximately -16.18 with
+  the same relative approach. No further NIF download was logged for the fresh model.
 * Owner editing, browser UI, MySQL runtime, deployment under sustained
   concurrent load and end-to-end GPU service operation remain unverified. Server HTTP checks
   alone cannot establish which mesh is drawn or whether the client reuses it.
