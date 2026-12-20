@@ -39,5 +39,5 @@ namespace UgcJobs {
 	std::optional<std::string> WithIconTime(const std::string& stats, double iconMs, double& change);
 	Outcome ProcessModel(const std::string& blob, const Settings&, uint64_t seed = 0, const UgcIconParams::Values& values = {});
 	Outcome ProcessModular(const ModularInput&, const Settings&, bool assembly = false);
-	Outcome Redraw(const std::string& nif, const Settings&, const UgcIconParams::Values&);
+	Outcome Redraw(const std::string& nif, const Settings&, const UgcIconParams::Values&, uint64_t seed);
 }

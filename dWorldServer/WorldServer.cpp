@@ -15,6 +15,7 @@
 #include "ZoneEditor.h"
 #include "Lua/LuaMissing.h"
 #include "UgcManifest.h"
+#include "UgcSource.h"
 #include <iostream>
 #include <string>
 #include <ctime>
@@ -1198,14 +1199,8 @@ void LoadPlayer(const SystemAddress& sysAddr) {
 					}
 					LOG("Getting lxfml ugcID: %llu", bbbModel.id);
 
-					bbbModel.lxfmlData.seekg(0, std::ios::end);
-					size_t lxfmlSize = bbbModel.lxfmlData.tellg();
-					bbbModel.lxfmlData.seekg(0);
-
-					// write data
-					auto& model = response.models.emplace_back();
-					model.blueprintId = bbbModel.id;
-					model.data = bbbModel.lxfmlData.str().substr(0, lxfmlSize);
+					auto packet = UgcSource::Packet(bbbModel.lxfmlData.str());
+					if (!packet.empty()) response.models.push_back({ bbbModel.id, std::move(packet) });
 				}
 				if (served > 0) LOG("%zu of the property's %zu models come from the UGC server", served, bbbModels.size());
 				if (!response.models.empty()) response.Send(sysAddr);

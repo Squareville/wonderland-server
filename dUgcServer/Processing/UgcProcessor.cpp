@@ -248,7 +248,7 @@ void UgcProcessor::Worker() {
 				} else if (!job.preview.Cancelled()) {
 					// A player model's icon from its stored .nif
 					const auto nif = m_Storage.ReadNif(Kind::MODEL, job.id, "model.nif");
-					if (nif) outcome = UgcJobs::Redraw(*nif, settings, job.iconValues);
+					if (nif) outcome = UgcJobs::Redraw(*nif, settings, job.iconValues, static_cast<uint64_t>(job.id));
 					if (!nif) outcome.error = "the model has no stored .nif yet";
 				}
 				if (outcome.ok && outcome.files.contains("assembly.nif")) {
@@ -293,7 +293,7 @@ void UgcProcessor::Worker() {
 			if (job.iconOnly) {
 				const auto nif = m_Storage.ReadNif(Kind::MODEL, job.id, "model.nif");
 				const auto iconStart = std::chrono::steady_clock::now();
-				if (nif) done.outcome = UgcJobs::Redraw(*nif, settings, job.iconValues);
+				if (nif) done.outcome = UgcJobs::Redraw(*nif, settings, job.iconValues, static_cast<uint64_t>(job.id));
 				if (!nif) done.outcome.error = "no stored .nif";
 				// The make's time keeps its icon's: the stats get the new icon's time, the row the difference (Collect)
 				const auto stats = done.outcome.ok ? m_Storage.ReadNif(Kind::MODEL, job.id, "stats.json") : std::nullopt;

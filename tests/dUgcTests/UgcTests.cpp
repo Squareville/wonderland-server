@@ -21,7 +21,7 @@
 #include "UgcRender.h"
 #include "UgcStorage.h"
 #include "UgcThrottle.h"
-#include "Sd0.h"
+#include "UgcSource.h"
 #include "ZCompression.h"
 #include "json.hpp"
 #include "../TestTempDir.h"
@@ -357,6 +357,8 @@ TEST(Cop2, PreservesEditableSource) {
 	const auto packed = Sd0::Compress(source);
 	EXPECT_EQ(UgcJobs::LxfmlFromBlob(source), source);
 	EXPECT_EQ(UgcJobs::LxfmlFromBlob(packed), source);
+	EXPECT_EQ(UgcSource::Packet(packed), packed);
+	EXPECT_EQ(UgcSource::Xml(UgcSource::Packet(source)), source);
 }
 
 TEST(Cop2, MissingWorkerDoesNotPublish) {

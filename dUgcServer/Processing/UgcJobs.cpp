@@ -2,7 +2,7 @@
 #include "UgcFormats.h"
 #include "UgcBricks.h"
 #include "UgcIconPose.h"
-#include "Sd0.h"
+#include "UgcSource.h"
 #include "ZCompression.h"
 #include "json.hpp"
 #include "tinyxml2.h"
@@ -24,18 +24,7 @@ namespace UgcJobs {
 	}
 
 	std::string LxfmlFromBlob(const std::string& blob) {
-		std::string_view plain(blob);
-		if (plain.starts_with("\xEF\xBB\xBF")) plain.remove_prefix(3);
-		const auto start = plain.find_first_not_of(" \t\r\n");
-		if (start != plain.npos && plain[start] == '<') return blob;
-		if (plain.size() < 5 || (!plain.starts_with("sd0") && plain.front() != char(0x78))) return {};
-		std::stringstream stream(blob);
-		try {
-			Sd0 sd0(stream);
-			return sd0.GetAsStringUncompressed();
-		} catch (...) {
-			return {};
-		}
+		return UgcSource::Xml(blob);
 	}
 
 	size_t CountParts(std::string_view xml) {
@@ -172,7 +161,7 @@ namespace {
 				}
 				if (settings.maxBricks && parts > settings.maxBricks) throw std::runtime_error("Model exceeds max_model_bricks");
 				scratch.Write("model.lxfml", xml);
-				args = { "build", path("model.lxfml"), "--optimize", "--unlit", path("before.nif"), "--output", path("model.nif"), "--icon", path("icon.dds") };
+				args = { "build", path("model.lxfml"), "--optimize", "--icon-from-nif", "--unlit", path("before.nif"), "--output", path("model.nif"), "--icon", path("icon.dds") };
 				if (settings.superEmissive) args.push_back("--super-emissive");
 			}
 			scratch.Write("job.toml", Config(settings, values, seed, assembly));
@@ -234,7 +223,7 @@ namespace UgcJobs {
 	Outcome ProcessModular(const ModularInput& input, const Settings& settings, bool assembly) {
 		return Execute(settings, {}, &input, input.iconValues, 0, false, assembly);
 	}
-	Outcome Redraw(const std::string& nif, const Settings& settings, const UgcIconParams::Values& values) {
-		return Execute(settings, nif, nullptr, values, 0, true);
+	Outcome Redraw(const std::string& nif, const Settings& settings, const UgcIconParams::Values& values, uint64_t seed) {
+		return Execute(settings, nif, nullptr, values, seed, true);
 	}
 }

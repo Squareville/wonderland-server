@@ -95,10 +95,10 @@ int32_t FinalizeShutdown(int32_t signal = -1);
 void HandlePacket(Packet* packet);
 // The session key of each logged in account, by username
 std::map<std::string, std::string> activeSessions;
-SystemAddress authServerMasterPeerSysAddr;
-SystemAddress chatServerMasterPeerSysAddr;
-SystemAddress dashboardServerMasterPeerSysAddr;
-SystemAddress ugcServerMasterPeerSysAddr;
+SystemAddress authServerMasterPeerSysAddr = UNASSIGNED_SYSTEM_ADDRESS;
+SystemAddress chatServerMasterPeerSysAddr = UNASSIGNED_SYSTEM_ADDRESS;
+SystemAddress dashboardServerMasterPeerSysAddr = UNASSIGNED_SYSTEM_ADDRESS;
+SystemAddress ugcServerMasterPeerSysAddr = UNASSIGNED_SYSTEM_ADDRESS;
 // The UGC server's process id from its last start (0: not started), for the dashboard
 uint32_t ugcServerPid = 0;
 

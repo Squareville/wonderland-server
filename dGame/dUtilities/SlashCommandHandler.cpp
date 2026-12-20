@@ -500,7 +500,7 @@ void SlashCommandHandler::Startup() {
 
 	Command ReprocessPropertyCommand{
 		.help = "Make this property's models again and reload it",
-		.info = "The UGC server makes every model placed on the property you are on again, with the current UGC settings or the processing options given (in any order: embree, hiprt or embree-gpu; off or oidn; native or toolbox-blender). Once they are made, everyone on the property is sent back into it, so their game loads the new meshes",
+		.info = "The UGC server makes every model placed on the property you are on again, with the current UGC settings or a COP2 device override (cpu, gpu or auto). Once they are made, everyone on the property is sent back into it, so their game loads the new meshes",
 		.aliases = { "reprocessproperty", "reloadpropertymodels" },
 		.handle = DEVGMCommands::ReprocessProperty,
 		.requiredLevel = eGameMasterLevel::DEVELOPER

@@ -23,7 +23,7 @@
 #include "Logger.h"
 #include "MD5.h"
 #include "PlayerManager.h"
-#include "Sd0.h"
+#include "UgcSource.h"
 #include "dZoneManager.h"
 #include "ChatPackets.h"
 #include "ZoneInstanceManager.h"
@@ -152,7 +152,9 @@ namespace {
 		ClientPackets::BlueprintSaveResponse response;
 		response.localId = LWOOBJID_EMPTY; // zero, like the LXFML sent when a property loads
 		response.reasonCode = eBlueprintSaveResponseType::EverythingWorked;
-		response.models.push_back({ blueprintId, model->lxfmlData.str() });
+		auto packet = UgcSource::Packet(model->lxfmlData.str());
+		if (packet.empty()) return false;
+		response.models.push_back({ blueprintId, std::move(packet) });
 		response.Send(sysAddr);
 		g_Switches.LxfmlSent(sysAddr, blueprintId, now);
 		// Its mesh is wanted: a model still in its quiet period after a save is made now
@@ -213,18 +215,7 @@ UgcManifest::eAction UgcManifest::Decide(const eUgcResourceType type, const bool
 }
 
 std::optional<IUgc::FileChecksum> UgcManifest::LxfmlChecksum(const std::string& stored) {
-	std::string lxfml;
-	if (stored.starts_with("<?xml") || stored.starts_with("<LXFML")) {
-		lxfml = stored;
-	} else {
-		try {
-			std::stringstream stream(stored);
-			Sd0 sd0(stream);
-			lxfml = sd0.GetAsStringUncompressed();
-		} catch (...) {
-			return std::nullopt;
-		}
-	}
+	const auto lxfml = UgcSource::Xml(stored);
 	if (lxfml.empty()) return std::nullopt;
 	MD5 md5;
 	md5.update(reinterpret_cast<const unsigned char*>(lxfml.data()), static_cast<MD5::size_type>(lxfml.size()));
