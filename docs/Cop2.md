@@ -130,6 +130,15 @@ were skipped. The original Windows baseline required portability changes.
   discarded stale results. Preview requests returned PNGs and modular assembly meshes.
   Changing a rocket preset left the car alone. A combination override took precedence.
   Resetting the player-model preset reproduced all three DDS files byte for byte.
-* The interactive client checks above, browser UI, MySQL runtime, deployment under sustained
+* On 19 December 2026 the first property load exposed a Windows release build crash in the
+  component whitelist. ModelComponentTests.PhysicsFollowsModelBehaviors reproduced it. After
+  the fix the world loaded clone 1. Christopher reported “Yeah, collision works. I restarted
+  the client and came back, looks the same to me.” The initial and repeat dragon requests
+  both returned HTTP 200. Both visits left the same local NIF (1,019,031 bytes), different
+  from the served mesh (786,858 bytes). Identical appearance does not identify the drawn mesh.
+* The experimental cache branch passed 56 game tests including placed model initialization
+  and the cache miss packet test, and 21 UGC tests on each platform. The Live failure packet
+  in WorldPacketsTests concerns an icon. It does not establish the Live property sequence.
+* Cache reuse after restart, owner editing, browser UI, MySQL runtime, deployment under sustained
   concurrent load and end-to-end GPU service operation remain unverified. Server HTTP checks
-  alone do not establish client rendering, collision or persistent cache behavior.
+  alone cannot establish which mesh is drawn or whether the client reuses it.

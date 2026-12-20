@@ -1775,7 +1775,9 @@ namespace {
 
 	struct UgcDownloadFailedPacket final : public WorldPackets::UgcDownloadFailed {
 		void Handle() override {
-			// Live sent nothing back; the client already fell back to its own copy or gave up. Log real HTTP
+			if (!UserManager::Instance()->GetUser(sysAddr)) return;
+			if (UgcManifest::OnDownloadFailed(sysAddr, blueprintId, resType, statusCode)) return;
+			// Log other HTTP
 			// failures (a missing or unreadable file on the UGC server).
 			if (statusCode == 0) {
 				LOG_DEBUG("Client %s did not download blueprint %llu file type %u (character %llu)", sysAddr.ToString(), blueprintId, resType, charId);

@@ -639,6 +639,7 @@ int main(int argc, char** argv) {
 		// Settings the dashboard changed arrive as a config reload; pick them up
 		if (now - lastConfigure >= std::chrono::seconds(5)) {
 			lastConfigure = now;
+			Game::logger->Flush();
 			const auto settings = ReadSettings();
 			processor.Configure(settings, ReadLimits());
 		}

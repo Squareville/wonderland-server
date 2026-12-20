@@ -313,11 +313,18 @@ serving), the worlds:
 * **NIF** of a made model: the UGC server's checksum; the client downloads `<id>.nif.sd0` from the UGC server.
 * **LXFML** of a made model: the MD5 and size of the stored LXFML inflated (what the UGC server serves as
   `<id>.lxfml.sd0`), worked out once per model and kept.
-* **HKX** of any model: the model's LXFML (the UGC server makes no physics). The client builds the model from it and
+* **Local collision, default behavior**: the model's LXFML (the UGC server makes no physics). The client builds the model from it and
   loads its own HKX, so served models have collision; the mesh already drawn stays the served one. The build also
   replaces the served `.nif` on disk and its cached checksum (see above), so the next load needs the served checksum
-  again (Property load). The HKX's checksum stays cached (valid entries never expire), so the client asks for the
-  HKX, and rebuilds, only while it has no entry for it.
+  again (Property load). A valid entry in the running client does not establish that the entry survives a restart.
+* **Experimental local cache**. With both manifest settings on, set `ugc_local_collision_cache=1` in sharedconfig.ini
+  to test reuse of local collision across game sessions. Only placed, finished models advertised to that connection
+  qualify. The world answers the collision manifest request with valid 0 (no authoritative server checksum).
+  This allows a local file. When the client reports HTTP 404 for that lookup, the world sends the original source
+  once and schedules the standard mesh switch after the build settles. A disconnect clears the lookup state.
+  The server neither stores nor produces collision files. Disable the flag to restore the usual source response.
+  This experiment assumes a new blueprint ID for changed geometry. A valid 0 response cannot detect stale local
+  collision for a reused ID. Keep this setting off outside testing until both fresh and returning clients pass.
 * **Any model file of a model that isn't made** (e.g. a model someone else just placed, or `ugc_manifest_models=0`):
   the model's LXFML to that client (once per 10 seconds for the three requests), which builds it itself, so a model is
   never left waiting. A blueprint that isn't a player model gets valid 0.

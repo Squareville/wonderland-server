@@ -55,6 +55,15 @@ namespace {
 	std::chrono::steady_clock::time_point g_NextRetry{};
 	// LXFMLs sent to clients (building those models) and the switches to served meshes waiting for them
 	UgcManifest::ServedMeshSwitches g_Switches;
+
+	// Only track models advertised to this connection. A failure packet alone must
+	// never be enough to request another property's source or trigger a rebuild.
+	enum class CacheState { Eligible, Asked, Rebuilding };
+	std::map<std::pair<SystemAddress, LWOOBJID>, CacheState> g_Cache;
+
+	bool LocalCacheOn() {
+		return Game::config && Game::config->GetValue("ugc_local_collision_cache") == "1";
+	}
 	std::map<LWOOBJID, IUgc::FileChecksum> g_LxfmlChecksums;
 
 	// Placed models to construct again for a client once its flush is done
@@ -238,6 +247,17 @@ void UgcManifest::OnRequest(const SystemAddress& sysAddr, LWOOBJID blueprintId, 
 	const bool isModelFile = resourceType == eUgcResourceType::NIF || resourceType == eUgcResourceType::HKX || resourceType == eUgcResourceType::LXFML;
 	const auto meshMade = manifestOn && modelsOn && isModelFile && MeshMade(blueprintId);
 
+	if (meshMade && resourceType == eUgcResourceType::HKX && LocalCacheOn()) {
+		const auto entry = g_Cache.find({ sysAddr, blueprintId });
+		if (entry != g_Cache.end()) {
+			// No authoritative server checksum. Let the client use its local copy.
+			if (entry->second == CacheState::Eligible) entry->second = CacheState::Asked;
+			LOG("Local collision lookup for blueprint %llu", static_cast<unsigned long long>(blueprintId));
+			Send(sysAddr, blueprintId, resourceType, std::nullopt);
+			return;
+		}
+	}
+
 	switch (Decide(resourceType, manifestOn, modelsOn, meshMade)) {
 	case eAction::NONE: return;
 	case eAction::ANSWER:
@@ -264,6 +284,18 @@ void UgcManifest::OnRequest(const SystemAddress& sysAddr, LWOOBJID blueprintId, 
 	}
 	if (g_Waiting.size() >= MAX_WAITING) g_Waiting.erase(g_Waiting.begin());
 	g_Waiting.push_back({ sysAddr, blueprintId, resourceType, std::chrono::steady_clock::now() });
+}
+
+bool UgcManifest::OnDownloadFailed(const SystemAddress& sysAddr, LWOOBJID blueprintId, uint32_t resourceType, uint32_t status) {
+	if (resourceType != static_cast<uint32_t>(eUgcResourceType::HKX) || status != 404 || !ServesModels() || !LocalCacheOn()) return false;
+	const auto entry = g_Cache.find({ sysAddr, blueprintId });
+	if (entry == g_Cache.end() || entry->second != CacheState::Asked) return false;
+	if (!SendLxfml(sysAddr, blueprintId)) return false;
+	entry->second = CacheState::Rebuilding;
+	// The client's build writes both files. Reassert the served NIF once it settles.
+	g_Switches.Schedule(sysAddr, blueprintId, Clock::now());
+	LOG("Local collision missing for blueprint %llu, sent source and scheduled mesh refresh", static_cast<unsigned long long>(blueprintId));
+	return true;
 }
 
 void UgcManifest::SwitchClient(const SystemAddress& sysAddr, const LWOOBJID blueprintId, const IUgc::FileChecksum& checksum, const std::vector<LWOOBJID>& modelIds) {
@@ -383,6 +415,7 @@ void UgcManifest::Update() {
 void UgcManifest::OnDisconnect(const SystemAddress& sysAddr) {
 	std::erase_if(g_Waiting, [&sysAddr](const Waiting& waiting) { return waiting.sysAddr == sysAddr; });
 	g_Switches.Forget(sysAddr);
+	std::erase_if(g_Cache, [&sysAddr](const auto& item) { return item.first.first == sysAddr; });
 	std::erase_if(g_Reconstructs, [&sysAddr](const Reconstruct& pending) { return pending.sysAddr == sysAddr; });
 }
 
@@ -425,6 +458,7 @@ size_t UgcManifest::OnPropertyLoading(const SystemAddress& sysAddr, const LWOOBJ
 	for (const auto id : blueprintIds) {
 		const auto checksum = Database::Get()->GetUgcFileChecksum(id, "model.nif");
 		if (!checksum || checksum->md5.size() != 32) continue; // not made: its LXFML is sent
+		if (LocalCacheOn()) g_Cache.try_emplace(std::make_pair(sysAddr, id), CacheState::Eligible);
 		Send(sysAddr, id, eUgcResourceType::NIF, checksum);
 		sent++;
 	}
