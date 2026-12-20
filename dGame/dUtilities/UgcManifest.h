@@ -23,9 +23,8 @@
  * * Player models (NIF, HKX, LXFML): a placed model's client always asks for all three (its BlueprintComponent loads the
  *   blueprint's NIF and HKX, its ModelBehaviorComponent the LXFML) and waits for the answers without a timeout. With
  *   `ugc_manifest_models` 1 and the model's mesh made, the NIF is answered with the UGC server's checksum (the client
- *   downloads the served mesh) and the LXFML with the stored LXFML's. With the local cache experiment, advertised
- *   models first try client collision (valid 0). On a reported miss, or by default for collision,
- *   the world sends that client the model's LXFML (BlueprintSaveResponse): the client builds the NIF
+ *   downloads the served mesh) and the LXFML with the stored LXFML's. Otherwise, and always for the HKX (the UGC server
+ *   makes no physics), the world sends that client the model's LXFML (BlueprintSaveResponse): the client builds the NIF
  *   and HKX itself and caches their checksums, which answers its own requests, so a model is never left waiting.
  * * Served meshes with the client's own physics: the client shows the served NIF it downloaded, and asks for the HKX,
  *   which is answered with the model's LXFML: it builds the model from it and loads its own HKX. The mesh it has drawn
@@ -94,9 +93,6 @@ namespace UgcManifest {
 	bool ServesMesh(LWOOBJID blueprintId);
 
 	void OnRequest(const SystemAddress& sysAddr, LWOOBJID blueprintId, eUgcResourceType resourceType);
-
-	// Only a cache lookup for a placed model can turn a failed download into a local rebuild.
-	bool OnDownloadFailed(const SystemAddress& sysAddr, LWOOBJID blueprintId, uint32_t resourceType, uint32_t status);
 
 	// Answers the waiting requests whose files have been made since, forgets the ones waited on too long, and switches
 	// clients to served meshes that are due

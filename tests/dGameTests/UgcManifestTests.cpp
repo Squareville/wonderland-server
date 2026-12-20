@@ -226,14 +226,6 @@ namespace {
 	// A property with four placed models: 1234 (made) twice, 5678 (not made) and a prefab without a blueprint
 	class PropertyDatabase : public TestSQLDatabase {
 	public:
-		std::optional<IUgc::Model> GetUgcModel(const LWOOBJID id) override {
-			if (id != 1234) return std::nullopt;
-			IUgc::Model model;
-			model.id = id;
-			model.lxfmlData << "<LXFML/>";
-			return model;
-		}
-		void ExpediteUgcModel(const LWOOBJID) override {}
 		std::vector<IPropertyContents::Model> GetPropertyModels(const LWOOBJID&) override {
 			std::vector<IPropertyContents::Model> models(4);
 			models[0].ugcId = 1234;
@@ -262,26 +254,4 @@ TEST_F(UgcManifestRequestTests, PropertyLoadSendsTheServedChecksums) {
 	// Models not served: nothing
 	Settings("1", "0");
 	EXPECT_TRUE(Capture([] { EXPECT_EQ(UgcManifest::OnPropertyLoading(Client(), 42), 0); }).empty());
-}
-
-TEST_F(UgcManifestRequestTests, LocalCollisionMissOnlyRebuildsOnceForAnAdvertisedModel) {
-	Database::_setDatabase(new PropertyDatabase());
-	Game::config->SetDatabaseValues({ { "ugc_manifest", "1" }, { "ugc_manifest_models", "1" }, { "ugc_local_collision_cache", "1" } }, {});
-	const auto type = static_cast<uint32_t>(eUgcResourceType::HKX);
-	const auto miss = [=] { return UgcManifest::OnDownloadFailed(Client(), 1234, type, 404); };
-	EXPECT_FALSE(miss());
-	Capture([] { UgcManifest::OnPropertyLoading(Client(), 42); });
-	EXPECT_FALSE(miss());
-	const auto probe = Capture([] { UgcManifest::OnRequest(Client(), 1234, eUgcResourceType::HKX); });
-	ASSERT_EQ(probe.size(), 1);
-	EXPECT_PACKET_EQ(FromHex("53 05 00 3c 00 00 00 00 d2 04 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"), FromCapture(probe[0]));
-	EXPECT_FALSE(UgcManifest::OnDownloadFailed(Client(), 1234, type, 500));
-	EXPECT_FALSE(UgcManifest::OnDownloadFailed(Client(), 1234, static_cast<uint32_t>(eUgcResourceType::NIF), 404));
-	EXPECT_FALSE(UgcManifest::OnDownloadFailed(Client(), 5678, type, 404));
-	EXPECT_FALSE(UgcManifest::OnDownloadFailed(Address(2), 1234, type, 404));
-	const auto cold = Capture([&] { EXPECT_TRUE(miss()); });
-	ASSERT_EQ(cold.size(), 1);
-	EXPECT_FALSE(miss());
-	UgcManifest::OnDisconnect(Client());
-	EXPECT_FALSE(miss());
 }

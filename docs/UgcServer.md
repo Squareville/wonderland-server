@@ -317,17 +317,7 @@ serving), the worlds:
   loads its own HKX, so served models have collision; the mesh already drawn stays the served one. The build also
   replaces the served `.nif` on disk and its cached checksum (see above), so the next load needs the served checksum
   again (Property load). A valid entry in the running client does not establish that the entry survives a restart.
-* **Experimental local cache**. With both manifest settings on, set `ugc_local_collision_cache=1` in sharedconfig.ini
-  to test reuse of local collision across game sessions. Only placed, finished models advertised to that connection
-  qualify. The world answers the collision manifest request with valid 0 (no authoritative server checksum).
-  This allows a local file. When the client reports HTTP 404 for that lookup, the world sends the original source
-  once and schedules the standard mesh switch after the build settles. A disconnect clears the lookup state.
-  The server neither stores nor produces collision files. Disable the flag to restore the usual source response.
-  This experiment assumes a new blueprint ID for changed geometry. A valid 0 response cannot detect stale local
-  collision for a reused ID. A Windows 1.10.64 restart test reused all four optimized meshes without another NIF
-  request (see docs/Cop2.md). Keep this setting off by default. A new model allowed
-  movement through it even after a successful local collision build and mesh refresh.
-  Leaving and re-entering the property restored collision without restarting the game.
+* See [the cache experiment](Cop2-cache-investigation.md) for the first-visit collision regression and restart measurements.
 * **Any model file of a model that isn't made** (e.g. a model someone else just placed, or `ugc_manifest_models=0`):
   the model's LXFML to that client (once per 10 seconds for the three requests), which builds it itself, so a model is
   never left waiting. A blueprint that isn't a player model gets valid 0.
