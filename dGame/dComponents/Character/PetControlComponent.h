@@ -80,6 +80,9 @@ public:
 	// Sends the pet that is out back to the inventory, if one is
 	void DespawnPet();
 
+	// Once the last observer leaves, a sleeping pet no longer checks for a missing owner.
+	void Preshutdown() override { DespawnPet(); }
+
 	// The player came back to life: the pet that is out is shown again on every client
 	void OnOwnerResurrected();
 

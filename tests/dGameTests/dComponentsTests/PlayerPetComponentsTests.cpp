@@ -291,13 +291,27 @@ TEST_F(PlayerPetReceivedTests, AnOldPetGoingAwayKeepsTheNewOneOut) {
 	EXPECT_EQ(control->GetActivePet(), nullptr);
 }
 
-// The owner leaves the zone with their pet out: the pet's despawn finds no owner, and the other player is untouched
 TEST_F(PlayerPetReceivedTests, AnOwnerLeavingWithThePetOutLeavesNothingBehind) {
 	SetOut(TAMER);
+	pet->SetIsGhostingCandidate(true);
+	pet->SetObservers(0);
+	pet->SetPlayerReadyForUpdates();
+
+	tamer->Preshutdown();
+	ASSERT_TRUE(IsDespawning());
+	EXPECT_EQ(tamer->GetComponent<PetControlComponent>()->GetActivePet(), nullptr);
 	Game::entityManager->_removeEntity(TAMER);
 	tamer.reset();
-	EXPECT_EQ(Game::entityManager->GetEntity(TAMER), nullptr); // the pet that was out was kept on the player
-	petComponent->Deactivate();
+
+	// Reusing the character ID must not let a sleeping pet acquire the new session.
+	info.lot = 1;
+	tamer = MakePlayer(TAMER);
+	Game::entityManager->_addEntity(tamer.get());
+	pet.release(); // The entity manager deletes the pet at the end of the frame.
+	Game::entityManager->UpdateEntities(0.0f);
+	Game::entityManager->UpdateEntities(5.0f);
+	EXPECT_EQ(Game::entityManager->GetEntity(PET), nullptr);
+	EXPECT_EQ(tamer->GetComponent<PetControlComponent>()->GetActivePet(), nullptr);
 	EXPECT_EQ(other->GetComponent<PetControlComponent>()->GetActivePet(), nullptr);
 }
 
