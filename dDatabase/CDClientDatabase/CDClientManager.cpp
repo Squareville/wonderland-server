@@ -3,6 +3,7 @@
 #include "CDAnimationsTable.h"
 #include "CDBehaviorParameterTable.h"
 #include "CDBehaviorTemplateTable.h"
+#include "CDChoiceBuildComponentTable.h"
 #include "CDClientDatabase.h"
 #include "CDComponentsRegistryTable.h"
 #include "CDCurrencyTableTable.h"
@@ -69,6 +70,7 @@ DEFINE_TABLE_STORAGE(CDAnimationsTable);
 DEFINE_TABLE_STORAGE(CDBehaviorParameterTable);
 DEFINE_TABLE_STORAGE(CDBehaviorTemplateTable);
 DEFINE_TABLE_STORAGE(CDBrickIDTableTable);
+DEFINE_TABLE_STORAGE(CDChoiceBuildComponentTable);
 DEFINE_TABLE_STORAGE(CDComponentsRegistryTable);
 DEFINE_TABLE_STORAGE(CDCurrencyTableTable);
 DEFINE_TABLE_STORAGE(CDDestructibleComponentTable);
@@ -116,6 +118,7 @@ void CDClientManager::LoadValuesFromDatabase() {
 	CDBehaviorParameterTable::Instance().LoadValuesFromDatabase();
 	CDBehaviorTemplateTable::Instance().LoadValuesFromDatabase();
 	CDBrickIDTableTable::Instance().LoadValuesFromDatabase();
+	CDChoiceBuildComponentTable::Instance().LoadValuesFromDatabase();
 	CDCLIENT_DONT_CACHE_TABLE(CDComponentsRegistryTable::Instance().LoadValuesFromDatabase());
 	CDCurrencyTableTable::Instance().LoadValuesFromDatabase();
 	CDDestructibleComponentTable::Instance().LoadValuesFromDatabase();
