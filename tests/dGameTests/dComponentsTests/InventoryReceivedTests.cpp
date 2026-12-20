@@ -15,6 +15,8 @@
 #include "InventoryMessages.h"
 #include "Item.h"
 #include "PlayerMessages.h"
+#include "PropertyEditorComponent.h"
+#include "eItemType.h"
 #include "Database.h"
 #include "GameDatabase/TestSQL/TestSQLDatabase.h"
 #include "BuildingMessages.h"
@@ -85,7 +87,7 @@ protected:
 		TearDownDependencies();
 	}
 
-	static void RegisterLot(const LOT lot, const std::string& equipLocation) {
+	static void RegisterLot(const LOT lot, const std::string& equipLocation, const eItemType type = eItemType::UNKNOWN) {
 		const auto componentID = static_cast<uint32_t>(96000 + lot);
 		auto& registry = CDClientManager::GetEntriesMutable<CDComponentsRegistryTable>();
 		registry.insert_or_assign(static_cast<uint64_t>(lot), componentID);
@@ -93,6 +95,7 @@ protected:
 		CDItemComponent component{};
 		component.id = componentID;
 		component.equipLocation = equipLocation;
+		component.itemType = static_cast<uint32_t>(type);
 		component.stackSize = 999;
 		CDClientManager::GetEntriesMutable<CDItemComponentTable>().insert_or_assign(componentID, component);
 	}
@@ -146,6 +149,37 @@ TEST_F(InventoryReceivedTests, EquipInventory) {
 	EXPECT_FALSE(hat->IsEquipped());
 	EXPECT_TRUE(Deliver(msg, entity.get()));
 	EXPECT_TRUE(hat->IsEquipped());
+}
+
+TEST_F(InventoryReceivedTests, LoadingKeepsTheModelButClearsItsEquipmentSlot) {
+	RegisterLot(6662, "Extra_1", eItemType::MODEL);
+	tinyxml2::XMLDocument doc;
+	doc.Parse(R"(<obj><inv><bag/><items>
+		<in t="5"><i id="101" l="6662" eq="1"/></in>
+		<in t="0"><i id="102" l="1000" eq="1"/></in>
+	</items></inv></obj>)");
+	inventory->LoadXml(doc);
+
+	ASSERT_NE(inventory->FindItemById(101), nullptr);
+	EXPECT_FALSE(SavedEquipped(101));
+	EXPECT_TRUE(SavedEquipped(102));
+}
+
+TEST_F(InventoryReceivedTests, FreeBuildModelsOnlyEquipInBuildMode) {
+	constexpr LOT modelLot = 6662;
+	RegisterLot(modelLot, "Extra_1", eItemType::MODEL);
+	auto* const editor = entity->AddComponent<PropertyEditorComponent>(-1);
+	auto* const model = Give(modelLot, eInventoryType::MODELS, 0);
+	GameMessages::EquipInventory msg;
+	msg.itemToEquip = model->GetId();
+
+	ASSERT_TRUE(Deliver(msg, entity.get()));
+	EXPECT_FALSE(model->IsEquipped());
+	EXPECT_FALSE(SavedEquipped(model->GetId()));
+
+	editor->SetBuildMode(true);
+	ASSERT_TRUE(Deliver(msg, entity.get()));
+	EXPECT_TRUE(model->IsEquipped());
 }
 
 TEST_F(InventoryReceivedTests, UnEquipInventory) {

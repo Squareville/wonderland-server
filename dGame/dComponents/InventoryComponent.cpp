@@ -926,7 +926,8 @@ void InventoryComponent::LoadXml(const tinyxml2::XMLDocument& document) {
 			item->LoadConfigXml(*itemElement);
 			AssignModularBuildId(*item, m_Parent);
 
-			if (equipped) {
+			// Older saves can have a placement model attached to the player.
+			if (equipped && static_cast<eItemType>(item->GetInfo().itemType) != eItemType::MODEL) {
 				const auto info = Inventory::FindItemComponent(lot);
 
 				UpdateSlot(info.equipLocation, ToEquippedItem(*item, false));
@@ -1263,9 +1264,10 @@ void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
 		}
 
 		const auto building = PropertyEditorComponent::InBuildMode(m_Parent);
-
 		const auto type = static_cast<eItemType>(item->GetInfo().itemType);
 
+		// FreeBuild models use the equipment slot only for placement.
+		if (!building && type == eItemType::MODEL) return;
 
 		if (!building && (item->GetLot() == 6086 || type == eItemType::LOOT_MODEL || type == eItemType::VEHICLE)) return decision("outside-build-mode");
 
