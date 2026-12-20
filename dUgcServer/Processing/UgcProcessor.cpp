@@ -4,6 +4,7 @@
 #include "Database.h"
 #include "Logger.h"
 #include "UgcBricks.h"
+#include "UgcIconPose.h"
 #include "UgcCdClient.h"
 #include "Sd0.h"
 #include "UgcFormats.h"
@@ -22,6 +23,10 @@
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#endif
+
+#ifdef _WIN32
+#include <windows.h>
 #endif
 
 namespace {
@@ -58,8 +63,16 @@ namespace {
 
 	// The process's CPU time (user and system, every thread), seconds
 	double ProcessCpuSeconds() {
+#ifdef _WIN32
+		FILETIME start{}, end{}, user{}, kernel{};
+		if (GetProcessTimes(GetCurrentProcess(), &start, &end, &kernel, &user)) {
+			const auto ticks = [](FILETIME t) { return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+			return (ticks(kernel) + ticks(user)) * 1.e-7;
+		}
+#else
 		timespec ts{};
 		if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0) return static_cast<double>(ts.tv_sec) + ts.tv_nsec / 1e9;
+#endif
 		return 0.0;
 	}
 
@@ -77,8 +90,8 @@ namespace {
 	}
 }
 
-UgcProcessor::UgcProcessor(Config config, UgcStorage& storage, UgcBricks::BrickLibrary& library, UgcJobs::Settings settings)
-	: m_Config(config), m_Storage(storage), m_Library(library), m_Settings(std::move(settings)) {}
+UgcProcessor::UgcProcessor(Config config, UgcStorage& storage, UgcJobs::Settings settings)
+	: m_Config(config), m_Storage(storage), m_Settings(std::move(settings)) {}
 
 uint64_t UgcProcessor::ResidentBytes() {
 #if defined(__linux__)
@@ -106,7 +119,7 @@ void UgcProcessor::Configure(UgcJobs::Settings settings, Limits limits) {
 
 void UgcProcessor::SampleUsage() {
 	const auto now = std::chrono::steady_clock::now();
-	const double cpu = ProcessCpuSeconds();
+	const double cpu = ProcessCpuSeconds() + UgcThrottle::WorkerCpuSeconds();
 	if (m_CpuSampled.time_since_epoch().count() != 0) {
 		const double elapsed = std::chrono::duration<double>(now - m_CpuSampled).count();
 		if (elapsed > 0.0) m_CpuPercent = (cpu - m_CpuSeconds) / elapsed * 100.0;
@@ -152,20 +165,6 @@ void UgcProcessor::Stop() {
 		if (thread.joinable()) thread.join();
 	}
 	m_Threads.clear();	if (m_FileThread.joinable()) m_FileThread.join();
-	// LU Toolbox's Blender goes with the workers
-	m_Toolbox.Stop();
-}
-
-void UgcProcessor::ConfigureToolbox(const UgcToolbox::Config& config) {
-	m_Toolbox.Configure(config);
-	auto problem = UgcToolbox::Problem(config);
-	std::lock_guard lock(m_Mutex);
-	m_ToolboxProblem = std::move(problem);
-}
-
-std::string UgcProcessor::ToolboxProblem() const {
-	std::lock_guard lock(m_Mutex);
-	return m_ToolboxProblem;
 }
 
 void UgcProcessor::Drain() {
@@ -202,7 +201,6 @@ void UgcProcessor::Worker() {
 	while (true) {
 		Job job;
 		UgcJobs::Settings settings;
-		std::string toolboxProblem;
 		int nice = 0;
 		{
 			std::unique_lock lock(m_Mutex);
@@ -228,7 +226,6 @@ void UgcProcessor::Worker() {
 			m_MemoryInUse += job.memory;
 			settings = m_Settings;
 			nice = m_Limits.nice;
-			toolboxProblem = m_ToolboxProblem;
 		}
 		if (nice != appliedNice) {
 			ApplyNice(nice);
@@ -243,24 +240,15 @@ void UgcProcessor::Worker() {
 				UgcJobs::Outcome outcome{ false, "cancelled" };
 				if (job.assembly) {
 					if (!job.preview.Cancelled()) {
-						auto nif = UgcJobs::AssemblyNif(job.modular, m_Library.GetResPath(), outcome.error);
-						if (nif) {
-							auto shared = std::make_shared<const std::string>(std::move(*nif));
-							CacheAssembly(job.modular.key, shared);
-							outcome.ok = true;
-							outcome.files["assembly.nif"] = *shared;
-						}
+						outcome = UgcJobs::ProcessModular(job.modular, settings, true);
+						if (outcome.ok) CacheAssembly(job.modular.key, std::make_shared<const std::string>(outcome.files.at("assembly.nif")));
 					}
 				} else if (!job.preview.Cancelled() && job.kind == Kind::MODULAR) {
-					outcome = UgcJobs::ProcessModular(job.modular, m_Library.GetResPath(), settings);
+					outcome = UgcJobs::ProcessModular(job.modular, settings);
 				} else if (!job.preview.Cancelled()) {
 					// A player model's icon from its stored .nif
 					const auto nif = m_Storage.ReadNif(Kind::MODEL, job.id, "model.nif");
-					auto options = settings.icon;
-					UgcIconParams::Apply(options, job.iconValues);
-					const auto plain = options.denoise != UgcRender::eDenoise::OFF ? m_Storage.ReadNif(Kind::MODEL, job.id, "model.noao.nif") : std::nullopt;
-					outcome.ok = nif && UgcJobs::IconFromNif(*nif, options, outcome.files, outcome.error, settings.shaders.TagLooks(), settings.shaders.OverlayTags(),
-						plain ? &*plain : nullptr);
+					if (nif) outcome = UgcJobs::Redraw(*nif, settings, job.iconValues);
 					if (!nif) outcome.error = "the model has no stored .nif yet";
 				}
 				if (outcome.ok && outcome.files.contains("assembly.nif")) {
@@ -303,36 +291,19 @@ void UgcProcessor::Worker() {
 		done.iconOnly = job.iconOnly;
 		try {
 			if (job.iconOnly) {
-				// Only the icon, from the .nif made before
 				const auto nif = m_Storage.ReadNif(Kind::MODEL, job.id, "model.nif");
-				auto options = settings.icon;
-				UgcIconParams::Apply(options, job.iconValues);
 				const auto iconStart = std::chrono::steady_clock::now();
-				const auto plain = options.denoise != UgcRender::eDenoise::OFF ? m_Storage.ReadNif(Kind::MODEL, job.id, "model.noao.nif") : std::nullopt;
-				done.outcome.ok = nif && UgcJobs::IconFromNif(*nif, options, done.outcome.files, done.outcome.error, settings.shaders.TagLooks(), settings.shaders.OverlayTags(),
-					plain ? &*plain : nullptr);
+				if (nif) done.outcome = UgcJobs::Redraw(*nif, settings, job.iconValues);
 				if (!nif) done.outcome.error = "no stored .nif";
 				// The make's time keeps its icon's: the stats get the new icon's time, the row the difference (Collect)
 				const auto stats = done.outcome.ok ? m_Storage.ReadNif(Kind::MODEL, job.id, "stats.json") : std::nullopt;
 				const double iconMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - iconStart).count();
 				if (const auto updated = stats ? UgcJobs::WithIconTime(*stats, iconMs, done.iconChangeMs) : std::nullopt) done.outcome.files["stats.json"] = *updated;
 			} else {
-				// The processing options staff picked for this make, over the settings (unknown ones: the settings')
-				UgcProcessOptions::Choice choice;
-				if (job.kind == Kind::MODEL && UgcProcessOptions::Parse(job.options, choice)) UgcJobs::ApplyOptions(settings, choice);
-				// LU Toolbox in Blender when it's asked for and can run, else the UGC server's own pipeline (and why)
-				const bool toolbox = job.kind == Kind::MODEL &&
-					UgcToolbox::Resolve(settings.processor, toolboxProblem, done.fallback) == UgcProcessOptions::TOOLBOX_BLENDER;
-				if (toolbox) {
-					done.outcome = UgcJobs::ProcessModelToolbox(job.blob, m_Library, settings, m_Toolbox, static_cast<uint64_t>(job.id), job.iconValues);
-				} else if (job.kind == Kind::MODEL) {
-					done.outcome = UgcJobs::ProcessModel(job.blob, m_Library, settings, static_cast<uint64_t>(job.id), job.iconValues);
-					if (!done.fallback.empty()) {
-						done.outcome.note = "toolbox-blender can't be used (" + done.fallback + "): made natively" + (done.outcome.note.empty() ? "" : "; " + done.outcome.note);
-					}
-				} else {
-					done.outcome = UgcJobs::ProcessModular(job.modular, m_Library.GetResPath(), settings);
-				}
+				if (job.options == "cpu" || job.options == "gpu" || job.options == "auto") settings.backend = job.options;
+				done.outcome = job.kind == Kind::MODEL
+					? UgcJobs::ProcessModel(job.blob, settings, static_cast<uint64_t>(job.id), job.iconValues)
+					: UgcJobs::ProcessModular(job.modular, settings);
 			}
 		} catch (const UgcThrottle::Cancelled&) {
 			// Stopping: abandoned, not failed; nothing is written or recorded
@@ -524,9 +495,6 @@ void UgcProcessor::Record(const Done& done) {
 		if (const auto combo = m_ComboOf.find(done.id); combo != m_ComboOf.end()) Database::Get()->SetModularBuildCombination(done.id, combo->second);
 	}
 	m_Recent.erase({ done.kind, done.id });
-	if (!done.fallback.empty()) {
-		LOG("Model %llu asked for toolbox-blender, which can't be used (%s): made natively", static_cast<unsigned long long>(done.id), done.fallback.c_str());
-	}
 
 	if (done.outcome.empty) {
 		m_Empty++;
@@ -756,8 +724,7 @@ nlohmann::json UgcProcessor::Status() const {
 	status["evicted"] = m_Evicted;
 	status["storedBytes"] = m_StoredBytes;
 	status["maxStorageBytes"] = m_Config.maxStorageBytes;
-	// LU Toolbox's Blender (processor=toolbox-blender): whether it runs, what it reported, why it can't be used
-	status["toolbox"] = m_Toolbox.Status();
+	status["processor"] = "cop2";
 	auto& recent = status["recent"] = nlohmann::json::array();
 	for (auto it = m_Log.rbegin(); it != m_Log.rend(); ++it) {
 		recent.push_back({ { "kind", KindName(it->kind) }, { "id", std::to_string(it->id) }, { "ok", it->ok },

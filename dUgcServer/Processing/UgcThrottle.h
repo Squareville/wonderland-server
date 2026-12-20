@@ -40,6 +40,7 @@ namespace UgcThrottle {
 
 	// This thread's CPU time in seconds
 	double ThreadCpuSeconds();
+	double WorkerCpuSeconds();
 
 	// CPU time a library spent for this thread on threads of its own (Open Image Denoise's), counted as this thread's:
 	// by the budget at the next Checkpoint and in JobCpuSeconds

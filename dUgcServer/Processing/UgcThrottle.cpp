@@ -6,6 +6,9 @@
 #include <ctime>
 #include <mutex>
 #include <thread>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 	// Up to this much CPU time may be used ahead of the budget (so short jobs aren't slowed at all)
@@ -13,6 +16,7 @@ namespace {
 	// Checkpoints closer together than this only read the clock
 	constexpr double MIN_ACCOUNT_SECONDS = 0.005;
 
+	std::atomic<double> g_WorkerSeconds{};
 	std::atomic<double> g_Budget{ 0.0 };
 	std::atomic<bool> g_Cancel{ false };
 	std::mutex g_Mutex;
@@ -49,16 +53,25 @@ namespace UgcThrottle {
 	}
 
 	double ThreadCpuSeconds() {
-#if defined(CLOCK_THREAD_CPUTIME_ID)
+#ifdef _WIN32
+		FILETIME start{}, end{}, user{}, kernel{};
+		if (GetThreadTimes(GetCurrentThread(), &start, &end, &kernel, &user)) {
+			const auto ticks = [](FILETIME t) { return (uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime; };
+			return (ticks(kernel) + ticks(user)) * 1.e-7;
+		}
+#elif defined(CLOCK_THREAD_CPUTIME_ID)
 		timespec ts{};
 		if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) return static_cast<double>(ts.tv_sec) + ts.tv_nsec / 1e9;
 #endif
 		return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 	}
 
+	double WorkerCpuSeconds() { return g_WorkerSeconds.load(); }
+
 	void Charge(double seconds) {
 		if (!(seconds > 0.0)) return;
 		t_Charged += seconds;
+		g_WorkerSeconds.fetch_add(seconds);
 		// The next Checkpoint sees it as used since the last
 		if (t_LastCpu >= 0.0) t_LastCpu -= seconds;
 	}

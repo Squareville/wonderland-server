@@ -21,7 +21,6 @@
 #include "UgcIconParams.h"
 #include "UgcJobs.h"
 #include "UgcStorage.h"
-#include "UgcToolbox.h"
 
 /**
  * The UGC server's queue. The main thread (Update) takes pending rows from the database, gathers each one's input
@@ -53,7 +52,7 @@ public:
 		bool queuedOnly{};           // queue_on_property_save: only models queued (saved, made again, property saved)
 	};
 
-	UgcProcessor(Config config, UgcStorage& storage, UgcBricks::BrickLibrary& library, UgcJobs::Settings settings);
+	UgcProcessor(Config config, UgcStorage& storage, UgcJobs::Settings settings);
 	~UgcProcessor();
 
 	void Start();
@@ -61,11 +60,6 @@ public:
 	// Main thread: new settings and limits (config reload)
 	void Configure(UgcJobs::Settings settings, Limits limits);
 
-	// Main thread: LU Toolbox's Blender settings (processor=toolbox-blender); a running Blender is started again with
-	// them before its next model
-	void ConfigureToolbox(const UgcToolbox::Config& config);
-	// Why toolbox-blender can't be used with the settings given (empty: it can)
-	std::string ToolboxProblem() const;
 	// Waits for the jobs that are running; queued ones are dropped (they stay pending in the database)
 	void Stop();
 
@@ -235,11 +229,8 @@ private:
 
 	Config m_Config;
 	UgcStorage& m_Storage;
-	UgcBricks::BrickLibrary& m_Library;
 	UgcJobs::Settings m_Settings; // guarded by m_Mutex (workers copy it per job)
 	Limits m_Limits;              // guarded by m_Mutex
-	UgcToolbox::Worker m_Toolbox; // LU Toolbox's Blender, which the workers take turns on
-	std::string m_ToolboxProblem{ "not configured" }; // guarded by m_Mutex: why toolbox-blender can't be used (UgcToolbox::Problem)
 
 	mutable std::mutex m_Mutex;
 	std::condition_variable m_Wake;

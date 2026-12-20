@@ -1,18 +1,17 @@
 #include "UgcJobs.h"
-
-#include <algorithm>
-#include <chrono>
-#include <cmath>
-#include <sstream>
-
-#include "json.hpp"
-
-#include "NifFile.h"
-#include "Sd0.h"
 #include "UgcFormats.h"
-#include "UgcModel.h"
-#include "UgcModular.h"
+#include "UgcBricks.h"
+#include "UgcIconPose.h"
+#include "Sd0.h"
 #include "ZCompression.h"
+#include "json.hpp"
+#include <random>
+#include <sstream>
+#include <fstream>
+#include <cmath>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace UgcJobs {
 	void AddDownload(UgcStorage::Files& files, const std::string& name, const std::string& data) {
@@ -34,134 +33,15 @@ namespace UgcJobs {
 		}
 	}
 
-	namespace {
-		// The icon files of a model, and false when nothing was drawn
-		bool AddIcon(UgcStorage::Files& files, const UgcModel::Model& model, const UgcRender::IconOptions& options, const std::vector<float>* ao = nullptr,
-			const UgcModel::Model* plain = nullptr) {
-			const auto icon = UgcRender::RenderIcon(model, options, ao, plain);
-			bool drawn = false;
-			for (size_t i = 3; i < icon.rgba.size(); i += 4) drawn = drawn || icon.rgba[i] != 0;
-			files["icon.png"] = UgcFormats::EncodePng(icon);
-			AddDownload(files, "icon.dds", UgcFormats::EncodeDds(icon));
-			return drawn;
-		}
-	}
-
-	size_t CountParts(std::string_view lxfml) {
+	size_t CountParts(std::string_view xml) {
 		size_t count = 0;
-		for (size_t at = lxfml.find("<Part"); at != std::string_view::npos; at = lxfml.find("<Part", at + 5)) count++;
+		for (auto i = xml.find("<Part "); i != xml.npos; i = xml.find("<Part ", i + 6)) ++count;
+		if (!count) for (auto i = xml.find("<Brick "); i != xml.npos; i = xml.find("<Brick ", i + 7)) ++count;
 		return count;
 	}
 
-	uint64_t EstimateMemory(size_t parts, const Settings& settings) {
-		// Measured: the renders' buffers, and per brick its mesh in each LOD (positions, normals, colors, indices,
-		// the occlusion tree and copies made along the way), about 40 KB at LOD 0
-		const uint64_t resolution = static_cast<uint64_t>(std::clamp(settings.hsr.resolution, 64, 4096));
-		const uint64_t icon = static_cast<uint64_t>(settings.icon.size) * settings.icon.supersample;
-		const uint64_t fixed = resolution * resolution * 8 + icon * icon * 20 + 1024 * 1024 * 4 + 16 * 1024 * 1024;
-		return fixed + static_cast<uint64_t>(parts) * 40 * 1024 * (1 + settings.lods.size());
-	}
-
-	namespace {
-		double Since(std::chrono::steady_clock::time_point start) {
-			return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-		}
-
-		// An opaque mesh's pieces by look ([eLook]: UgcModel::Divide's pieces), the looks without a shader of their own
-		// with the plastic ones
-		using LookPieces = std::array<std::vector<UgcModel::Mesh>, UgcModel::LOOK_COUNT>;
-		LookPieces DivideByLook(const UgcModel::Mesh& mesh, const std::array<bool, UgcModel::LOOK_COUNT>& separate) {
-			LookPieces pieces;
-			const auto split = UgcModel::SplitLooks(mesh, separate);
-			if (!split) {
-				pieces[0] = UgcModel::Divide(mesh);
-				return pieces;
-			}
-			for (size_t look = 0; look < UgcModel::LOOK_COUNT; look++) pieces[look] = UgcModel::Divide((*split)[look]);
-			return pieces;
-		}
-
-		// A model's transparent bricks as the .nif's shapes: one per brick (or all together, `combine`), the glitter
-		// ones apart when `glitterApart`
-		std::array<std::vector<UgcModel::Mesh>, 2> DivideTransparent(const UgcModel::Model& model, bool combine, bool glitterApart) {
-			std::array<std::vector<UgcModel::Mesh>, 2> out;
-			std::array<bool, UgcModel::LOOK_COUNT> separate{};
-			separate[static_cast<size_t>(UgcModel::eLook::GLITTER)] = glitterApart;
-			const auto glitter = static_cast<size_t>(UgcModel::eLook::GLITTER);
-			if (combine) {
-				const auto split = UgcModel::SplitLooks(model.transparent, separate);
-				if (!split) {
-					out[0] = UgcModel::Divide(model.transparent);
-				} else {
-					out[0] = UgcModel::Divide((*split)[0]);
-					out[1] = UgcModel::Divide((*split)[glitter]);
-				}
-				return out;
-			}
-			for (auto& piece : UgcModel::SplitAt(model.transparent, model.transparentBricks)) {
-				const auto split = UgcModel::SplitLooks(piece, separate);
-				if (!split) {
-					out[0].push_back(std::move(piece));
-					continue;
-				}
-				if (!(*split)[0].Empty()) out[0].push_back(std::move((*split)[0]));
-				if (!(*split)[glitter].Empty()) out[1].push_back(std::move((*split)[glitter]));
-			}
-			return out;
-		}
-	}
-
-	uint32_t Shaders::TagOf(UgcModel::eLook look) const {
-		switch (look) {
-			case UgcModel::eLook::METAL: return metal;
-			case UgcModel::eLook::BRUSHED: return brushed;
-			case UgcModel::eLook::GLOW: return glow;
-			case UgcModel::eLook::GLITTER: return glitter;
-			default: return 0;
-		}
-	}
-
-	std::map<int32_t, UgcModel::eLook> Shaders::TagLooks() const {
-		std::map<int32_t, UgcModel::eLook> looks{ { 88, UgcModel::eLook::METAL }, { 89, UgcModel::eLook::BRUSHED }, { 46, UgcModel::eLook::GLOW },
-			{ 21, UgcModel::eLook::GLITTER } };
-		for (const auto look : { UgcModel::eLook::METAL, UgcModel::eLook::BRUSHED, UgcModel::eLook::GLOW, UgcModel::eLook::GLITTER }) {
-			if (const auto tag = TagOf(look); tag != 0) looks[static_cast<int32_t>(tag)] = look;
-		}
-		return looks;
-	}
-
-	std::set<int32_t> Shaders::OverlayTags() const {
-		std::set<int32_t> tags{ 79 };
-		if (sparkle != 0) tags.insert(static_cast<int32_t>(sparkle));
-		return tags;
-	}
-
-	std::string SparkleName(const Settings& settings) {
-		const auto tag = std::to_string(settings.shaders.sparkle);
-		return ("S" + std::string(tag.size() < 2 ? "0" : "") + tag + "_GlitterSparkle_Model").substr(0, 60);
-	}
-
-	std::string ShapeName(const Settings& settings, UgcModel::eLook look, bool transparent) {
-		if (transparent && look != UgcModel::eLook::GLITTER) return "S01_Alpha_Model";
-		if (look == UgcModel::eLook::PLASTIC) return ("S" + settings.shaderOpaque + "_Opaque_Model").substr(0, 60);
-		const auto tag = std::to_string(settings.shaders.TagOf(look));
-		const char* name = look == UgcModel::eLook::METAL ? "_Metal_Model" : look == UgcModel::eLook::BRUSHED ? "_Brushed_Model" :
-			look == UgcModel::eLook::GLOW ? "_Glow_Model" : transparent ? "_GlitterAlpha_Model" : "_Glitter_Model";
-		return ("S" + std::string(tag.size() < 2 ? "0" : "") + tag + name).substr(0, 60);
-	}
-
-	bool IconFromNif(const std::string& nif, const UgcRender::IconOptions& options, UgcStorage::Files& files, std::string& error,
-		const std::map<int32_t, UgcModel::eLook>& tagLooks, const std::set<int32_t>& overlayTags, const std::string* plainNif) {
-		const auto readBack = NifFile::Parse(nif, 0, error);
-		if (!readBack) return false;
-		// The denoiser's guide: the model before its occlusion was baked in (model.noao.nif), when there is one
-		std::optional<UgcModel::Model> plain;
-		if (options.denoise != UgcRender::eDenoise::OFF && plainNif) {
-			std::string plainError;
-			if (const auto plainRead = NifFile::Parse(*plainNif, 0, plainError)) plain = UgcModel::FromNif(*plainRead, tagLooks, overlayTags);
-		}
-		AddIcon(files, UgcModel::FromNif(*readBack, tagLooks, overlayTags), options, nullptr, plain ? &*plain : nullptr);
-		return true;
+	uint64_t EstimateMemory(size_t parts, const Settings&) {
+		return (64ULL << 20) + parts * 4ULL * 40 * 1024;
 	}
 
 	std::optional<std::string> WithIconTime(const std::string& stats, double iconMs, double& change) {
@@ -175,283 +55,156 @@ namespace UgcJobs {
 		ms["total"] = std::max(0L, std::lround(ms.value("total", 0.0) + change));
 		return parsed.dump();
 	}
+}
 
-	void ApplyOptions(Settings& settings, const UgcProcessOptions::Choice& choice) {
-		if (const auto rays = UgcRays::Parse(choice.rays)) settings.ao.rays = settings.icon.ao.rays = *rays;
-		if (const auto denoise = UgcRender::ParseDenoise(choice.denoise)) settings.icon.denoise = *denoise;
-		if (UgcProcessOptions::Contains(UgcProcessOptions::PROCESSOR, choice.processor)) settings.processor = choice.processor;
+namespace {
+	namespace fs = std::filesystem;
+	using Json = nlohmann::json;
+	using namespace UgcJobs;
+
+	// Every run owns one unique directory, including preview requests and failures.
+	struct Scratch {
+		fs::path dir;
+		Scratch() {
+			std::random_device random;
+			auto root = fs::temp_directory_path();
+			for (int i = 0; i < 16; ++i) {
+				dir = root / ("cop2-" + std::to_string(random()) + "-" + std::to_string(random()));
+#ifdef _WIN32
+				if (fs::create_directory(dir)) return;
+#else
+				if (mkdir(dir.c_str(), 0700) == 0) return;
+#endif
+			}
+			throw std::runtime_error("Cannot create COP2 work folder");
+		}
+		~Scratch() {
+			std::error_code ignored;
+			fs::remove_all(dir, ignored);
+		}
+		void Write(const char* name, const std::string& data) const {
+			std::ofstream out;
+			out.exceptions(std::ios::failbit | std::ios::badbit);
+			out.open(dir / name, std::ios::binary);
+			out.write(data.data(), data.size());
+			out.close();
+		}
+		std::string Load(const char* name, std::string_view prefix) const {
+			auto data = UgcBricks::ReadFile(dir / name);
+			if (!data || !data->starts_with(prefix)) throw std::runtime_error(std::string("Bad COP2 output: ") + name);
+			return std::move(*data);
+		}
+	};
+
+	std::string Config(const Settings& s, const UgcIconParams::Values& overrides, uint64_t seed, bool assembly) {
+		std::ostringstream out;
+		out.imbue(std::locale::classic());
+		out << "backend=\"" << s.backend << "\"\nthreads=" << s.threads << "\nsamples=" << (assembly ? 1 : s.samples)
+			<< "\nresolution=" << (assembly ? 16 : 128) << "\nseed=" << (seed & INT64_MAX) << "\n";
+		if (s.maxRays) out << "max_rays=" << s.maxRays << '\n';
+		auto values = s.defaults;
+		for (auto& [name, value] : overrides) values[name] = value;
+		if (values.empty()) return out.str() + "framing=1.12\n";
+		auto p = s.icon;
+		UgcIconParams::Apply(p, values);
+		const auto turn = glm::transpose(glm::mat3(UgcIconPose::ModelRotation(p.modelYawDegrees, p.modelPitchDegrees, p.modelRollDegrees)));
+		const auto eye = UgcIconPose::CameraDirection(p.yawDegrees, p.pitchDegrees);
+		const auto forward = turn * -eye;
+		const auto up = turn * glm::normalize(glm::vec3(0,1,0) - eye * eye.y);
+		const auto sun = turn * UgcIconPose::CameraDirection(p.sunYawDegrees, p.sunPitchDegrees);
+		const auto xyz = [&](glm::vec3 v) { out << v.x << ',' << v.y << ',' << v.z; };
+		out << "camera=[";
+		xyz(forward);
+		out << ',';
+		xyz(up);
+		out << ',' << 18.0f / std::tan(glm::radians(p.fovDegrees) * .5f) << "]\n";
+		out << "framing=" << std::max(p.margin, 1.f) << "\n[icon]\nzoom=" << 1.f / std::min(p.margin, 1.f)
+			<< "\nshift_x=" << p.offsetX << "\nshift_y=" << p.offsetY << "\nsun_direction=[";
+		xyz(sun);
+		out << "]\nsun_strength=" << p.sunStrength / 2.5f << "\nambient=" << p.ambient
+			<< "\nfill=" << p.fill << "\nspecular=" << p.specular * 5.f << "\nroughness=" << std::sqrt(2.f/(2.f+p.shininess))
+			<< "\nexposure=" << p.exposure << "\ncontrast=" << p.contrast << "\nshadows=" << p.shadows
+			<< "\nocclusion=" << p.ao.strength << "\n";
+		return out.str();
 	}
 
-	UgcProcessOptions::Choice MadeWith(const Settings& settings) {
-		const auto denoise = UgcRender::Available(settings.icon.denoise) ? settings.icon.denoise : UgcRender::eDenoise::OFF;
-		return { std::string(UgcRays::Name(UgcRays::Resolve(settings.ao.rays))), std::string(UgcRender::Name(denoise)) };
+	Outcome Execute(const Settings& settings, const std::string& data, const ModularInput* modules,
+		const UgcIconParams::Values& values, uint64_t seed, bool redraw, bool assembly = false) {
+		Outcome result;
+		try {
+			Scratch scratch;
+			auto path = [&](const char* name) { return (scratch.dir / name).string(); };
+			std::vector<std::string> args;
+			if (modules) {
+				std::string lots;
+				for (auto lot : modules->lots) {
+					if (!lots.empty()) lots += '+';
+					lots += "1:" + std::to_string(lot);
+				}
+				args = { "render", "--modules", lots, "--output", path("icon.dds") };
+				if (assembly) args.insert(args.end(), { "--assembly", path("assembly.nif") });
+			} else if (redraw) {
+				scratch.Write("model.nif", data);
+				args = { "render", path("model.nif"), "--output", path("icon.dds") };
+			} else {
+				const auto xml = LxfmlFromBlob(data);
+				if (xml.empty()) throw std::runtime_error("Cannot decode UGC LXFML");
+				if (settings.maxBricks && CountParts(xml) > settings.maxBricks) throw std::runtime_error("Model exceeds max_model_bricks");
+				scratch.Write("model.lxfml", xml);
+				args = { "build", path("model.lxfml"), "--optimize", "--output", path("model.nif"), "--icon", path("icon.dds") };
+				if (settings.superEmissive) args.push_back("--super-emissive");
+			}
+			scratch.Write("job.toml", Config(settings, values, seed, assembly));
+			args.insert(args.end(), { "--client", settings.client.string(), "--config", path("job.toml"),
+				"--report", path("report.json"), "--preview", path("icon.png") });
+			Cop2Process::Run(settings.executable, args, settings.budget);
+			const auto report = Json::parse(scratch.Load("report.json", "{"));
+			if (report.at("schema") != 1) throw std::runtime_error("Unsupported COP2 report");
+			const auto dds = scratch.Load("icon.dds", "DDS ");
+			if (!assembly && dds.size() != 16512) throw std::runtime_error("Invalid UGC icon size");
+			if (assembly) {
+				result.files["assembly.nif"] = scratch.Load("assembly.nif", "Gamebryo");
+			} else {
+				result.files["icon.png"] = scratch.Load("icon.png", "\x89PNG\r\n\x1a\n");
+				AddDownload(result.files, "icon.dds", dds);
+				if (modules) {
+					result.files["combo.json"] = Json{ {"key", modules->key}, {"buildType", modules->buildType} }.dump();
+				} else if (!redraw) {
+					AddDownload(result.files, "model.nif", scratch.Load("model.nif", "Gamebryo"));
+					Json stats = report;
+					for (size_t i = 0; i < stats.at("lods").size(); ++i) {
+						auto& lod = stats["lods"][i];
+						const auto transparent = lod.at("transparentTriangles").get<uint32_t>();
+						lod["transparent"] = transparent;
+						lod["opaqueBefore"] = lod.at("triangles").get<uint32_t>() - transparent;
+						lod["opaqueAfter"] = report.at("processed").at(i).at("triangles").get<uint32_t>() - transparent;
+					}
+					const auto& ms = report.at("stageMs");
+					stats["ms"] = { {"build",ms.value("assemble",0.)}, {"hiddenSurfaces",ms.value("hsr",0.)},
+						{"ambientOcclusion",ms.value("lighting",0.)}, {"icon",ms.value("image",0.)}, {"total",report.value("elapsedMs",0.)} };
+					result.options = "cop2 " + settings.backend;
+					result.stats = stats.dump();
+					result.files["stats.json"] = result.stats;
+					result.aoBaked = true;
+				}
+			}
+			result.ok = true;
+		} catch (const std::exception& e) {
+			result.files.clear();
+			result.error = e.what();
+		}
+		return result;
 	}
+}
 
-	Outcome ProcessModel(const std::string& blob, UgcBricks::BrickLibrary& library, const Settings& settings, uint64_t seed, const UgcIconParams::Values& iconValues) {
-		Outcome outcome;
-		const auto started = std::chrono::steady_clock::now();
-		const auto lxfml = LxfmlFromBlob(blob);
-		if (lxfml.empty()) {
-			outcome.error = "the stored LXFML can't be read";
-			return outcome;
-		}
-		std::string error;
-		const auto parts = UgcModel::ParseLxfml(lxfml, error);
-		if (parts.empty()) {
-			outcome.error = error;
-			// A model with no bricks has nothing to make; the LXFML itself is still served
-			outcome.empty = UgcModel::HasNoBricks(lxfml);
-			return outcome;
-		}
-		if (settings.maxBricks > 0 && parts.size() > settings.maxBricks) {
-			outcome.error = "the model has " + std::to_string(parts.size()) + " bricks, more than max_model_bricks (" + std::to_string(settings.maxBricks) + ")";
-			return outcome;
-		}
-
-		auto lods = settings.lods;
-		std::erase_if(lods, [](uint32_t lod) { return lod > 3; });
-		std::sort(lods.begin(), lods.end());
-		lods.erase(std::unique(lods.begin(), lods.end()), lods.end());
-		if (lods.empty()) lods.push_back(0);
-		const auto ranges = UgcModel::LodRanges(lods, settings.lodDistances);
-
-		nlohmann::json stats;
-		stats["version"] = 1;
-		stats["bricks"] = parts.size();
-		auto& lodStats = stats["lods"] = nlohmann::json::array();
-		double buildMs = 0, hsrMs = 0, aoMs = 0;
-
-		// Every LOD made like LU Toolbox makes each LOD collection: colored, hidden faces removed, lighting baked, divided
-		std::vector<UgcModel::Model> models;
-		std::vector<LookPieces> opaquePieces;
-		// Per level: the transparent bricks' pieces, plastic and (with the glitter group on) glitter
-		using TransparentPieces = std::array<std::vector<UgcModel::Mesh>, 2>;
-		std::vector<TransparentPieces> transparentPieces;
-		// The looks with a shader of their own (UgcJobs::Shaders), each an NiLODNode apart from the plastic
-		std::array<bool, UgcModel::LOOK_COUNT> separate{};
-		for (size_t look = 1; look < UgcModel::LOOK_COUNT; look++) separate[look] = settings.shaders.TagOf(static_cast<UgcModel::eLook>(look)) != 0;
-		const bool glowApart = separate[static_cast<size_t>(UgcModel::eLook::GLOW)];
-		// The glitter bricks' sparkles, a group over both glitter groups
-		const bool sparkles = separate[static_cast<size_t>(UgcModel::eLook::GLITTER)] && settings.shaders.sparkle != 0;
-		UgcModel::Model preview; // LOD 0 before the lighting bake, for the dashboard
-		for (size_t i = 0; i < lods.size(); i++) {
-			auto options = settings.build;
-			options.seed = seed;
-			options.lod = lods[i];
-			auto step = std::chrono::steady_clock::now();
-			auto model = UgcModel::Build(parts, library, options);
-			buildMs += Since(step);
-			if (i == 0) {
-				if (!model.missingDesigns.empty()) {
-					outcome.note = "no geometry for design(s)";
-					for (const auto design : model.missingDesigns) outcome.note += " " + std::to_string(design);
-					stats["missingDesigns"] = model.missingDesigns;
-				}
-				if (model.Empty()) {
-					outcome.error = "none of the model's bricks have geometry";
-					if (!outcome.note.empty()) outcome.error += " (" + outcome.note + ")";
-					return outcome;
-				}
-			}
-			nlohmann::json entry{ { "lod", lods[i] }, { "near", ranges[i].first }, { "far", ranges[i].second },
-				{ "opaqueBefore", model.opaque.TriangleCount() }, { "transparent", model.transparent.TriangleCount() } };
-			step = std::chrono::steady_clock::now();
-			const auto optimized = UgcHsr::RemoveHiddenFaces(model, settings.hsr);
-			hsrMs += Since(step);
-			if (i == 0 && optimized.trianglesRemoved > 0) {
-				if (!outcome.note.empty()) outcome.note += "; ";
-				outcome.note += "removed " + std::to_string(optimized.trianglesRemoved) + " of " + std::to_string(optimized.trianglesBefore) + " triangles";
-			}
-			if (i == 0) preview = model;
-			// The emissive shader lerps from its own lighting to the vertex color, so glowing bricks keep their plain
-			// color: no occlusion, and no glow added (it would glow twice)
-			std::vector<glm::vec4> plainColors;
-			if (glowApart && !model.opaque.looks.empty()) plainColors = model.opaque.colors;
-			step = std::chrono::steady_clock::now();
-			UgcRender::BakeAo(model, settings.ao);
-			aoMs += Since(step);
-			for (size_t v = 0; v < plainColors.size() && v < model.opaque.looks.size(); v++) {
-				if (model.opaque.looks[v] == UgcModel::eLook::GLOW) model.opaque.colors[v] = glm::vec4(glm::vec3(plainColors[v]), 1.0f);
-			}
-			entry["opaqueAfter"] = model.opaque.TriangleCount();
-			entry["vertices"] = model.opaque.positions.size() + model.transparent.positions.size();
-			opaquePieces.push_back(DivideByLook(model.opaque, separate));
-			transparentPieces.push_back(DivideTransparent(model, settings.combineTransparent, separate[static_cast<size_t>(UgcModel::eLook::GLITTER)]));
-			size_t shapes = transparentPieces.back()[0].size() + transparentPieces.back()[1].size();
-			for (const auto& pieces : opaquePieces.back()) shapes += pieces.size();
-			entry["shapes"] = shapes;
-			// Triangles per group (NiLODNode) when metal, glow or glitter have groups of their own
-			if (std::find(separate.begin(), separate.end(), true) != separate.end()) {
-				auto& byGroup = entry["groups"] = nlohmann::json::object();
-				for (size_t look = 0; look < UgcModel::LOOK_COUNT; look++) {
-					size_t triangles = 0;
-					for (const auto& piece : opaquePieces.back()[look]) triangles += piece.TriangleCount();
-					if (triangles > 0) byGroup[ShapeName(settings, static_cast<UgcModel::eLook>(look), false)] = triangles;
-				}
-				for (size_t kind = 0; kind < 2; kind++) {
-					size_t triangles = 0;
-					for (const auto& piece : transparentPieces.back()[kind]) triangles += piece.TriangleCount();
-					if (triangles > 0) byGroup[ShapeName(settings, kind ? UgcModel::eLook::GLITTER : UgcModel::eLook::PLASTIC, true)] = triangles;
-				}
-				if (sparkles) {
-					size_t triangles = 0;
-					for (const auto& piece : opaquePieces.back()[static_cast<size_t>(UgcModel::eLook::GLITTER)]) triangles += piece.TriangleCount();
-					for (const auto& piece : transparentPieces.back()[1]) triangles += piece.TriangleCount();
-					if (triangles > 0) byGroup[SparkleName(settings)] = triangles;
-				}
-			}
-			lodStats.push_back(entry);
-		}
-		outcome.aoBaked = settings.ao.enabled;
-
-		// An NiLODNode for the opaque bricks and one for the transparent ones, as LU Toolbox names them, and one for
-		// each look with a shader of its own between them. Every group has every level (empty where it has nothing).
-		// Transparent glitter last, after the plain transparent bricks.
-		const auto groups = [&](size_t levels, const std::vector<LookPieces>& opaque, const std::vector<TransparentPieces>& transparent) {
-			std::vector<UgcFormats::NifLodGroup> out;
-			for (size_t kind = 0; kind < UgcModel::LOOK_COUNT + 2; kind++) {
-				const bool isTransparent = kind >= UgcModel::LOOK_COUNT;
-				const bool glitter = kind == UgcModel::LOOK_COUNT + 1 || kind == static_cast<size_t>(UgcModel::eLook::GLITTER);
-				const auto look = glitter ? UgcModel::eLook::GLITTER : isTransparent ? UgcModel::eLook::PLASTIC : static_cast<UgcModel::eLook>(kind);
-				UgcFormats::NifLodGroup group{ ShapeName(settings, look, isTransparent), isTransparent, {} };
-				if (look == UgcModel::eLook::GLOW) group.emissive = std::max(settings.shaders.glowEmissive, 0.0f);
-				if (glitter) group.glitter = &settings.shaders.glitterParams;
-				bool any = false;
-				for (size_t i = 0; i < levels; i++) {
-					UgcFormats::NifLod lod{ ranges[i].first, ranges[i].second, "LOD_" + std::to_string(lods[i]), {} };
-					for (const auto& piece : (isTransparent ? transparent[i][glitter ? 1 : 0] : opaque[i][kind])) lod.pieces.push_back(&piece);
-					any = any || !lod.pieces.empty();
-					group.lods.push_back(std::move(lod));
-				}
-				if (any) out.push_back(std::move(group));
-			}
-			// Last, over everything: the sparkles over the opaque and the transparent glitter bricks
-			if (sparkles) {
-				UgcFormats::NifLodGroup group{ SparkleName(settings), false, {} };
-				group.glitter = &settings.shaders.glitterParams;
-				group.sparkle = true;
-				bool any = false;
-				for (size_t i = 0; i < levels; i++) {
-					UgcFormats::NifLod lod{ ranges[i].first, ranges[i].second, "LOD_" + std::to_string(lods[i]), {} };
-					for (const auto& piece : opaque[i][static_cast<size_t>(UgcModel::eLook::GLITTER)]) lod.pieces.push_back(&piece);
-					for (const auto& piece : transparent[i][1]) lod.pieces.push_back(&piece);
-					any = any || !lod.pieces.empty();
-					group.lods.push_back(std::move(lod));
-				}
-				if (any) out.push_back(std::move(group));
-			}
-			return out;
-		};
-		const auto nif = UgcFormats::WriteLodNif("SceneNode_Model", groups(lods.size(), opaquePieces, transparentPieces));
-		// Stored compressed only (the client downloads .gz; the dashboard's copies are inflated when asked for). The
-		// LXFML is served from the database.
-		AddDownload(outcome.files, "model.nif", nif);
-		std::string plainNif;
-		{
-			const std::vector<LookPieces> opaque{ DivideByLook(preview.opaque, separate) };
-			const std::vector<TransparentPieces> transparent{ transparentPieces[0] };
-			plainNif = UgcFormats::WriteLodNif("SceneNode_Model", groups(1, opaque, transparent));
-			outcome.files["model.noao.nif.gz"] = ZCompression::Gzip(plainNif);
-		}
-
-		// The icon is drawn from the .nif just made (its most detailed LOD, read back like any client .nif), so it
-		// shows what the game shows: the colors with their variation, hidden faces removed, the baked lighting.
-		const auto iconStart = std::chrono::steady_clock::now();
-		auto iconOptions = settings.icon;
-		UgcIconParams::Apply(iconOptions, iconValues);
-		std::string nifError;
-		if (!IconFromNif(nif, iconOptions, outcome.files, nifError, settings.shaders.TagLooks(), settings.shaders.OverlayTags(), &plainNif)) {
-			outcome.error = "the .nif made can't be read back for the icon: " + nifError;
-			return outcome;
-		}
-		const double iconMs = Since(iconStart);
-
-		stats["ms"] = { { "build", std::lround(buildMs) }, { "hiddenSurfaces", std::lround(hsrMs) }, { "ambientOcclusion", std::lround(aoMs) },
-			{ "icon", std::lround(iconMs) }, { "total", std::lround(Since(started)) } };
-		stats["settings"] = { { "palette", settings.build.palette == UgcModel::ePalette::LU_TOOLBOX ? "lu_toolbox" : "brickdb" },
-			{ "colorVariation", settings.build.colorVariation },
-			{ "colorVariationMode", settings.build.variationMode == UgcModel::BuildOptions::eVariation::LIVE ? "live" : "toolbox" }, { "transparentOpacity", settings.build.transparentOpacity },
-			{ "removeHiddenFaces", settings.hsr.enabled }, { "groundPlane", settings.hsr.groundPlane }, { "hsrResolution", settings.hsr.resolution },
-			{ "ao", settings.ao.enabled }, { "aoDistance", settings.ao.distance }, { "aoSamples", settings.ao.samples }, { "aoStrength", settings.ao.strength } };
-		const auto madeWith = MadeWith(settings);
-		stats["settings"]["rays"] = madeWith.rays;
-		stats["settings"]["denoise"] = madeWith.denoise;
-		outcome.options = UgcProcessOptions::ToString(madeWith);
-		outcome.stats = stats.dump();
-		outcome.files["stats.json"] = outcome.stats;
-		outcome.ok = true;
-		return outcome;
+namespace UgcJobs {
+	Outcome ProcessModel(const std::string& blob, const Settings& settings, uint64_t seed, const UgcIconParams::Values& values) {
+		return Execute(settings, blob, nullptr, values, seed, false);
 	}
-
-	std::optional<UgcModel::Model> AssembleModular(const ModularInput& input, const std::filesystem::path& res, glm::mat4& additionalRotation, std::string& error, std::string& note) {
-		const auto build = UgcModular::ParseBuild(input.buildXml);
-		if (!build) {
-			error = "the build type has no topology in ModularBuildComponent";
-			return std::nullopt;
-		}
-		additionalRotation = build->additionalRotation;
-		std::vector<UgcModular::Module> modules;
-		for (const auto& moduleInput : input.modules) {
-			const auto path = UgcBricks::ResolvePath(res, moduleInput.renderAsset);
-			const auto data = path ? UgcBricks::ReadFile(*path) : std::nullopt;
-			if (!data) {
-				note += "module " + std::to_string(moduleInput.lot) + " has no mesh (" + moduleInput.renderAsset + "); ";
-				continue;
-			}
-			std::string nifError;
-			auto nif = NifFile::Parse(*data, 0, nifError);
-			if (!nif) {
-				note += "module " + std::to_string(moduleInput.lot) + ": " + nifError + "; ";
-				continue;
-			}
-			modules.push_back({ moduleInput.partCode, std::move(*nif), UgcModular::ParseModuleConnections(moduleInput.moduleXml) });
-		}
-		if (modules.empty()) {
-			error = "none of the modules have a mesh";
-			if (!note.empty()) error += " (" + note + ")";
-			return std::nullopt;
-		}
-		auto model = UgcModular::Assemble(*build, modules, note);
-		if (model.Empty()) {
-			error = "the modules have no triangles";
-			return std::nullopt;
-		}
-		return model;
+	Outcome ProcessModular(const ModularInput& input, const Settings& settings, bool assembly) {
+		return Execute(settings, {}, &input, input.iconValues, 0, false, assembly);
 	}
-
-	Outcome ProcessModular(const ModularInput& input, const std::filesystem::path& res, const Settings& settings) {
-		Outcome outcome;
-		glm::mat4 additionalRotation{ 1.0f };
-		const auto model = AssembleModular(input, res, additionalRotation, outcome.error, outcome.note);
-		if (!model) return outcome;
-		auto options = ModularIconOptions(input, settings);
-		options.modelRotation = additionalRotation;
-		AddIcon(outcome.files, *model, options);
-		outcome.files["combo.json"] = nlohmann::json{ { "key", input.key }, { "buildType", input.buildType } }.dump();
-		outcome.ok = true;
-		return outcome;
+	Outcome Redraw(const std::string& nif, const Settings& settings, const UgcIconParams::Values& values) {
+		return Execute(settings, nif, nullptr, values, 0, true);
 	}
-
-	std::optional<std::string> AssemblyNif(const ModularInput& input, const std::filesystem::path& res, std::string& error) {
-		glm::mat4 additionalRotation{ 1.0f };
-		std::string note;
-		auto model = AssembleModular(input, res, additionalRotation, error, note);
-		if (!model) return std::nullopt;
-		// Turned as the icon renderer turns it before the pose's own rotation, so the editor's model rotation starts from here
-		model->opaque.Transform(additionalRotation);
-		model->transparent.Transform(additionalRotation);
-		const auto opaque = UgcModel::Split(model->opaque), transparent = UgcModel::Split(model->transparent);
-		std::vector<UgcFormats::NifShape> shapes;
-		for (const auto& piece : opaque) shapes.push_back({ "S01_Opaque_Model", &piece, false });
-		for (const auto& piece : transparent) shapes.push_back({ "S01_Alpha_Model", &piece, true });
-		return UgcFormats::WriteNif("SceneNode_Assembly", shapes);
-	}
-
-	UgcRender::IconOptions ModularIconOptions(const ModularInput& input, const Settings& settings) {
-		auto options = settings.icon;
-		UgcIconParams::Apply(options, input.iconValues);
-		return options;
-	}
-
-
 }
