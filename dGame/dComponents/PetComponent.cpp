@@ -1,4 +1,5 @@
 #include "PetComponent.h"
+#include "BrickByBrick.h"
 #include "BouncerComponent.h"
 #include "ePetNotificationType.h"
 #include "FlagComponent.h"
@@ -1010,6 +1011,11 @@ void PetComponent::Activate(Item* item, bool registerPet, bool fromTaming) {
 	auto* const petControl = owner->GetComponent<PetControlComponent>();
 	auto databaseData = petControl ? petControl->GetDatabasePet(m_DatabaseId) : DATABASE_PET_INVALID;
 
+	const bool built = item->GetLot() == BrickByBrick::MODEL_ITEM_LOT;
+	if (built) {
+		databaseData.moderationState = 2;
+		databaseData.name = "Custom Pet";
+	}
 	m_ModerationStatus = databaseData.moderationState;
 
 	bool updatedModerationStatus = false;
@@ -1062,7 +1068,7 @@ void PetComponent::Activate(Item* item, bool registerPet, bool fromTaming) {
 
 	if (auto* const flagComponent = owner->GetComponent<FlagComponent>()) flagComponent->SetFlag(ePlayerFlag::FIRST_MANUAL_PET_HIBERNATE, true);
 
-	if (registerPet) {
+	if (registerPet && !built) {
 		{
 			GameMessages::AddPetToPlayer msg;
 			msg.target = m_Owner;

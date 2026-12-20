@@ -323,6 +323,22 @@ Disabling this setting makes the entire backlog eligible for processing.
 * Deleting the row is enough when a model is deleted; its files are left until the storage cap removes them.
 * The same holds for `ugc_modular_build` (`InsertUgcBuild` rows start at 0; `ResetModularBuildProcessing`).
 
+### Brick-built pets (experimental)
+
+With both manifest settings enabled, set `ugc_quadrupeds=1` on the worker
+and worlds. Use a COP2 build with `--embed-pet-idle`. Reprocess existing
+models to classify them. The worker records the result in `made_options`
+and leaves the source alone.
+
+The server treats a completed quadruped as a model while building. Outside
+build mode, double-clicking its Models bag item asks the server to summon
+or dismiss it in zones that allow pets. Entering build mode puts it away.
+Each new save is classified from its bricks, regardless of the old item.
+
+The downloaded mesh loops one idle clip. The server runs the pet's movement
+and ownership logic. The client sees a model and has no stock pet action
+menu or walk animation selection. Test on an isolated server first.
+
 ## Threads and budgets
 
 Each worker runs one COP2 process in a private temporary directory. The main

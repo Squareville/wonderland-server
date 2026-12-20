@@ -156,6 +156,27 @@ TEST_F(UgcSqlite, ModelsOfAPropertyAndAllModels) {
 	EXPECT_TRUE(Has(all, UGC_B1));
 }
 
+TEST_F(UgcSqlite, ModelProcessingIdentifiesOnlyTheCurrentPetBuild) {
+	constexpr LWOOBJID id = 1152921510000500112;
+	auto source = Lxfml("<first/>");
+	db->InsertNewUgcModel(source, id, annaAccount, ANNA, 0, std::nullopt);
+	db->RecordUgcModelRun({ id, "cop2 cpu quadruped-pet" });
+	db->SetUgcModelProcessed(id, IUgc::eProcessState::DONE, 1, "", true);
+	auto info = db->GetUgcProcessInfo(id);
+	ASSERT_TRUE(info);
+	EXPECT_EQ(info->details, "cop2 cpu quadruped-pet");
+	auto next = Lxfml("<second/>");
+	db->UpdateUgcModelData(id, next, 0);
+	info = db->GetUgcProcessInfo(id);
+	ASSERT_TRUE(info);
+	EXPECT_EQ(info->state, IUgc::eProcessState::PENDING);
+	db->RecordUgcModelRun({ id, "cop2 cpu" });
+	db->SetUgcModelProcessed(id, IUgc::eProcessState::DONE, 1, "", true);
+	info = db->GetUgcProcessInfo(id);
+	ASSERT_TRUE(info);
+	EXPECT_EQ(info->details, "cop2 cpu");
+}
+
 TEST_F(UgcSqlite, UpdatingAModelRequeuesIt) {
 	constexpr LWOOBJID id = 1152921510000500111;
 	auto first = Lxfml("<first/>");

@@ -6,6 +6,7 @@
 #include "PetControlComponent.h"
 #include "Profiler.h"
 #include "BrickByBrick.h"
+#include "UgcManifest.h"
 #include "Contraband.h"
 #include "EconomyLedger.h"
 
@@ -1267,7 +1268,14 @@ void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
 		const auto type = static_cast<eItemType>(item->GetInfo().itemType);
 
 		// FreeBuild models use the equipment slot only for placement.
-		if (!building && type == eItemType::MODEL) return;
+		if (!building && type == eItemType::MODEL) {
+			if (item->GetLot() == BrickByBrick::MODEL_ITEM_LOT && item->GetSubKey() && item->GetInventory()->GetType() == eInventoryType::MODELS &&
+				Game::zoneManager->GetPetsAllowed() && UgcManifest::IsQuadruped(BrickByBrick::ConfigObjectId(item->GetConfig(), u"blueprintid"))) {
+				if (auto* control = m_Parent->GetComponent<PetControlComponent>()) control->SpawnPet(item);
+				return decision("quadruped");
+			}
+			return;
+		}
 
 		if (!building && (item->GetLot() == 6086 || type == eItemType::LOOT_MODEL || type == eItemType::VEHICLE)) return decision("outside-build-mode");
 

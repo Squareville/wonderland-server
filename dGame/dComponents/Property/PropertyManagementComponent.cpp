@@ -2,6 +2,8 @@
 #include "PropertyManagementComponent.h"
 #include "PropertyEditorComponent.h"
 #include "UgcManifest.h"
+#include "PetControlComponent.h"
+#include "PetComponent.h"
 #include "ObjectMessages.h"
 #include "PropertyRent.h"
 #include "ChatPackets.h"
@@ -653,6 +655,12 @@ void PropertyManagementComponent::OnStartBuilding(Entity& builder) {
 	const bool first = builders.empty();
 	if (!builders.insert(builder.GetObjectID()).second) return;
 
+	// The same item can now be placed or broken into bricks.
+	if (auto* control = builder.GetComponent<PetControlComponent>()) {
+		auto* active = control->GetActivePet();
+		if (active && active->GetParent()->GetLOT() == BrickByBrick::MODEL_OBJECT_LOT) control->DespawnPet();
+	}
+
 	// The owner starting lets their best friends join
 	if (builder.GetObjectID() == owner) UpdateBuildRights();
 
@@ -742,7 +750,8 @@ int32_t PropertyManagementComponent::DefaultModelType(const LOT lot) {
 void PropertyManagementComponent::InsertModelConfig(LwoNameValue& config, const LOT lot, const LWOOBJID modelId, const std::optional<int32_t> modelType) {
 	// Every placed model: a model object whose UGID is its property model id (GetModelsOnProperty pairs the two)
 	config.Insert<LWOOBJID>(u"userModelID", modelId);
-	config.Insert<int32_t>(u"modelType", modelType.value_or(DefaultModelType(lot)));
+	const bool pet = lot == BrickByBrick::MODEL_OBJECT_LOT && UgcManifest::IsQuadruped(BrickByBrick::ConfigObjectId(config, u"blueprintid"));
+	config.Insert<int32_t>(u"modelType", pet ? -1 : modelType.value_or(DefaultModelType(lot)));
 	config.Insert<bool>(u"propertyObjectID", true);
 	config.Insert<int32_t>(u"componentWhitelist", 1);
 	// Live: the behavior count, only on models with behaviors (premade and brick built alike)
@@ -1203,7 +1212,9 @@ void PropertyManagementComponent::Save() {
 			model.placedBy = placer;
 			// Given a type before its first save (the default type is not saved)
 			const auto modelType = entity->GetVarAs<int32_t>(u"modelType");
-			if (entity->HasVar(u"modelType") && modelType != DefaultModelType(model.lot)) model.modelType = modelType;
+			// The pet idle is derived from the current blueprint. Do not keep it after a rebuild.
+			const bool petIdle = modelType == -1 && model.ugcId && UgcManifest::IsQuadruped(model.ugcId);
+			if (!petIdle && entity->HasVar(u"modelType") && modelType != DefaultModelType(model.lot)) model.modelType = modelType;
 
 			Database::Get()->InsertNewPropertyModel(propertyId, model, "Objects_" + std::to_string(model.lot) + "_name");
 		} else {

@@ -3,6 +3,9 @@
 #include "Entity.h"
 #include "GameMessages.h"
 #include "PetComponent.h"
+#include "BrickByBrick.h"
+#include "MovementAIComponent.h"
+#include "UgcManifest.h"
 #include "PetMessages.h"
 #include "CombatMessages.h"
 #include "ScriptMessages.h"
@@ -56,7 +59,7 @@ bool PetControlComponent::MsgDespawnPet(GameMessages::NetGameMsgEvent<GameMessag
 		return true;
 	}
 
-	if (event.msg.bDeletePet) {
+	if (event.msg.bDeletePet && pet->GetParent()->GetLOT() != BrickByBrick::MODEL_OBJECT_LOT) {
 		pet->Release();
 	} else {
 		pet->Deactivate();
@@ -194,13 +197,32 @@ void PetControlComponent::SpawnPet(Item* item) {
 	}
 
 	EntityInfo info{};
-	info.lot = item->GetLot();
+	const bool built = item->GetLot() == BrickByBrick::MODEL_ITEM_LOT;
+	info.lot = built ? BrickByBrick::MODEL_OBJECT_LOT : item->GetLot();
+	if (built) {
+		const auto blueprint = BrickByBrick::ConfigObjectId(item->GetConfig(), u"blueprintid");
+		if (!UgcManifest::IsQuadruped(blueprint)) return;
+		info.settings.Insert<LWOOBJID>(u"blueprintid", blueprint);
+		info.settings.Insert<LWOOBJID>(u"userModelID", item->GetSubKey());
+		info.settings.Insert<int32_t>(u"modelType", 0);
+		info.settings.Insert<int32_t>(u"componentWhitelist", 1);
+	}
 	info.pos = m_Parent->GetPosition();
 	info.rot = QuatUtils::IDENTITY;
 	info.spawnerID = m_Parent->GetObjectID();
 
 	auto* const pet = Game::entityManager->CreateEntity(info);
 
+	if (!pet) return;
+	if (built) {
+		// The client constructs LOT 14. Only the server needs the pet AI.
+		pet->AddComponent<MovementAIComponent>(-1, MovementAIInfo{ .movementType = "", .wanderRadius = 16, .wanderSpeed = 2.5f, .wanderChance = 0, .wanderDelayMin = 2, .wanderDelayMax = 5 });
+		pet->AddComponent<PetComponent>(45)->LoadDataFromTemplate();
+		// Outside a property there is no loading manifest to announce this mesh.
+		const auto id = pet->GetVar<LWOOBJID>(u"blueprintid");
+		UgcManifest::OnRequest(m_Parent->GetSystemAddress(), id, eUgcResourceType::NIF);
+		UgcManifest::OnModelPlaced(id);
+	}
 	auto* const petComponent = pet->GetComponent<PetComponent>();
 	if (petComponent) petComponent->Activate(item);
 

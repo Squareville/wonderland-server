@@ -157,10 +157,12 @@ void SQLiteDatabase::SetUgcModelProcessed(const LWOOBJID id, const eProcessState
 
 std::optional<IUgc::ProcessInfo> SQLiteDatabase::GetUgcProcessInfo(const LWOOBJID id) {
 	auto [_, result] = ExecuteSelect(
-		"SELECT u.id, u.character_id, c.name AS character_name, u.is_optimized, u.process_attempts, u.processed_at, u.process_error, u.bake_ao, u.process_after "
+		"SELECT u.id, u.character_id, c.name AS character_name, u.is_optimized, u.process_attempts, u.processed_at, u.process_error, u.bake_ao, u.process_after, u.made_options "
 		"FROM ugc AS u LEFT JOIN charinfo AS c ON c.id = u.character_id WHERE u.id = ? LIMIT 1;", id);
 	if (result.eof()) return std::nullopt;
-	return ReadUgcProcessInfo(result, false);
+	auto info = ReadUgcProcessInfo(result, false);
+	info.details = result.getStringField("made_options", "");
+	return info;
 }
 
 uint64_t SQLiteDatabase::ResetUgcModelProcessing(const std::optional<LWOOBJID> id, const bool failedOnly, const std::string_view options) {

@@ -98,6 +98,7 @@ namespace UgcManifest {
 	// ServesModels() and the UGC server made this model's mesh: the model's LXFML isn't sent when a property loads, the
 	// client downloads the served mesh, and builds the model's physics from the LXFML sent when it asks for the HKX
 	bool ServesMesh(LWOOBJID blueprintId);
+	bool IsQuadruped(LWOOBJID blueprintId);
 
 	void OnRequest(const SystemAddress& sysAddr, LWOOBJID blueprintId, eUgcResourceType resourceType);
 

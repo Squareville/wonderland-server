@@ -7,6 +7,10 @@
 #include "EntityManager.h"
 #include "Entity.h"
 #include "PetComponent.h"
+#include "BrickByBrick.h"
+#include "SimplePhysicsComponent.h"
+#include "MovementAIComponent.h"
+#include "MissionComponent.h"
 #include "InventoryComponent.h"
 #include "Item.h"
 #include "CDComponentsRegistryTable.h"
@@ -316,6 +320,35 @@ TEST_F(PlayerPetReceivedTests, AnOwnerLeavingWithThePetOutLeavesNothingBehind) {
 }
 
 // The owner's pet control sends the pet that is out back; with none out nothing happens
+TEST_F(PlayerPetReceivedTests, ABrickPetFollowsAndDismissalKeepsTheBuild) {
+	Game::entityManager->_removeEntity(PET);
+	info.lot = BrickByBrick::MODEL_OBJECT_LOT;
+	pet = std::make_unique<Entity>(PET, info);
+	Game::entityManager->_addEntity(pet.get());
+	pet->AddComponent<SimplePhysicsComponent>(-1);
+	pet->AddComponent<MovementAIComponent>(-1, MovementAIInfo{});
+	petComponent = pet->AddComponent<PetComponent>(45);
+	tamer->AddComponent<SimplePhysicsComponent>(-1)->SetPosition({ 80, 0, 0 });
+	SetOut(TAMER);
+	petComponent->Run(0.1f);
+	EXPECT_FLOAT_EQ(pet->GetPosition().x, 80);
+
+	CDClientDatabase::ExecuteDML("CREATE TABLE Missions (id INTEGER, isMission INTEGER);");
+	tamer->AddComponent<MissionComponent>(-1);
+	tamer->SetPosition({ 100, 0, 0 });
+	for (int i = 0; i < 100; ++i) {
+		petComponent->Run(0.05f);
+		pet->GetComponent<MovementAIComponent>()->Run(0.05f);
+	}
+	EXPECT_GT(pet->GetPosition().x, 90);
+	EXPECT_LE(pet->GetPosition().x, 100);
+	GameMessages::DespawnPet dismiss;
+	dismiss.bDeletePet = true;
+	EXPECT_TRUE(Deliver(dismiss, *tamer, tamer.get()));
+	EXPECT_TRUE(IsDespawning());
+	EXPECT_FALSE(IsOut(TAMER));
+}
+
 TEST_F(PlayerPetReceivedTests, DespawnSendsThePetThatIsOutBack) {
 	auto* const control = tamer->GetComponent<PetControlComponent>();
 	control->DespawnPet();

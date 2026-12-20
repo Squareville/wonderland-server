@@ -233,6 +233,12 @@ bool UgcManifest::ServesModels() {
 	return ManifestOn() && ModelsOn();
 }
 
+bool UgcManifest::IsQuadruped(const LWOOBJID id) {
+	if (!id || !ServesModels() || Game::config->GetValue("ugc_quadrupeds") != "1") return false;
+	const auto info = Database::Get()->GetUgcProcessInfo(id);
+	return info && info->state == IUgc::eProcessState::DONE && info->details.ends_with(" quadruped-pet") && MeshMade(id);
+}
+
 bool UgcManifest::ServesMesh(const LWOOBJID blueprintId) {
 	return ServesModels() && MeshMade(blueprintId);
 }
@@ -418,6 +424,12 @@ namespace {
 			if (shown.empty()) continue;
 			const auto checksum = Database::Get()->GetUgcFileChecksum(pending.blueprintId, "model.nif");
 			if (!checksum || checksum->md5.size() != 32) continue;
+			if (UgcManifest::IsQuadruped(pending.blueprintId)) {
+				for (auto id : shown) {
+					auto* model = Game::entityManager->GetEntity(id);
+					if (model && model->GetVarAs<int32_t>(u"modelType") == 2) model->SetVar<int32_t>(u"modelType", -1);
+				}
+			}
 			UgcManifest::SwitchClient(pending.sysAddr, pending.blueprintId, *checksum, shown);
 			g_Switches.Delivered(pending.sysAddr, pending.blueprintId);
 			LOG("Switching %s to the served mesh of model %llu (%zu placed)", pending.sysAddr.ToString(), static_cast<unsigned long long>(pending.blueprintId), shown.size());

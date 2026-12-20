@@ -80,6 +80,7 @@
 #include "ModelComponent.h"
 #include "ZCompression.h"
 #include "PetComponent.h"
+#include "BrickByBrick.h"
 #include "HavokVehiclePhysicsComponent.h"
 #include "PossessableComponent.h"
 #include "PossessorComponent.h"
@@ -734,7 +735,7 @@ void Entity::SetGMLevel(eGameMasterLevel value) {
 }
 
 bool Entity::IsVarSentToClient(const std::u16string& name) const {
-	if (GetComponent<ModelComponent>() && !GetComponent<PetComponent>()) return m_Settings.values.contains(name);
+	if (GetComponent<ModelComponent>() && (GetLOT() == BrickByBrick::MODEL_OBJECT_LOT || !GetComponent<PetComponent>())) return m_Settings.values.contains(name);
 	const auto& syncLDF = GetVar<std::vector<std::u16string>>(u"syncLDF");
 	return std::ranges::find(syncLDF, name) != syncLDF.end();
 }
@@ -785,7 +786,7 @@ void Entity::WriteBaseReplicaData(RakNet::BitStream& outBitStream, eReplicaPacke
 		const auto& syncLDF = GetVar<std::vector<std::u16string>>(u"syncLDF");
 
 		// Only sync for models.
-		if (!m_Settings.values.empty() && (GetComponent<ModelComponent>() && !GetComponent<PetComponent>())) {
+		if (!m_Settings.values.empty() && (GetComponent<ModelComponent>() && (GetLOT() == BrickByBrick::MODEL_OBJECT_LOT || !GetComponent<PetComponent>()))) {
 			outBitStream.Write1(); // Has ldf data
 			WriteLDFData(m_Settings, outBitStream);
 		} else if (!syncLDF.empty()) {
@@ -898,6 +899,7 @@ void Entity::WriteComponents(RakNet::BitStream& outBitStream, eReplicaPacketType
 	for (const auto type : SERIALIZATION_ORDER) {
 		if (type == destroyableSlot && destroyableComponent) destroyableComponent->Serialize(outBitStream, bIsInitialUpdate);
 		if (type == DESTROYABLE) continue;
+		if (type == PET && GetLOT() == BrickByBrick::MODEL_OBJECT_LOT) continue;
 
 		auto* const component = GetComponent(type);
 		if (!component) continue;

@@ -12,6 +12,7 @@ namespace UgcJobs {
 		unsigned threads{2}, samples{64}, maxBricks{};
 		uint64_t maxRays{};
 		bool superEmissive{};
+		bool quadrupeds{};
 		std::string backend{"cpu"};
 		UgcRender::IconOptions icon;
 		UgcIconParams::Values defaults;

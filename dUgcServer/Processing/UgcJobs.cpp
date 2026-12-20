@@ -162,6 +162,7 @@ namespace {
 				if (settings.maxBricks && parts > settings.maxBricks) throw std::runtime_error("Model exceeds max_model_bricks");
 				scratch.Write("model.lxfml", xml);
 				args = { "build", path("model.lxfml"), "--optimize", "--icon-from-nif", "--unlit", path("before.nif"), "--output", path("model.nif"), "--icon", path("icon.dds") };
+				if (settings.quadrupeds) args.insert(args.end(), { "--type", "automatic", "--embed-pet-idle" });
 				if (settings.superEmissive) args.push_back("--super-emissive");
 			}
 			scratch.Write("job.toml", Config(settings, values, seed, assembly));
@@ -202,6 +203,7 @@ namespace {
 					stats["ms"] = { {"build",ms.value("assemble",0.)}, {"hiddenSurfaces",ms.value("hsr",0.)},
 						{"ambientOcclusion",ms.value("lighting",0.)}, {"icon",ms.value("image",0.)}, {"total",report.value("elapsedMs",0.)} };
 					result.options = "cop2 " + settings.backend;
+					if (settings.quadrupeds && report.value("modelType", "") == "quadruped-pet") result.options += " quadruped-pet";
 					result.stats = stats.dump();
 					result.files["stats.json"] = result.stats;
 					result.aoBaked = true;
