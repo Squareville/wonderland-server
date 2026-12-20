@@ -2010,7 +2010,7 @@ namespace DEVGMCommands {
 		// Optional processing options for this make: ray backend, denoising and processor, in any order
 		UgcProcessOptions::Choice choice;
 		if (!UgcProcessOptions::Parse(args, choice)) {
-			ChatPackets::Client::SystemMessage(u"Usage: /reprocessproperty [embree|hiprt|embree-gpu] [off|oidn] [native|toolbox-blender] (left out: the UGC settings')").Send(sysAddr);
+			ChatPackets::Client::SystemMessage(u"Usage: /reprocessproperty [cpu|gpu|auto]").Send(sysAddr);
 			return;
 		}
 		const auto options = UgcProcessOptions::ToString(choice);

@@ -72,66 +72,22 @@ namespace UgcDebounce {
 	}
 }
 
-/**
- * How a model is made, where there is more than one way to try (docs/UgcServer.md, "Processing options"): what traces
- * the rays (ray_backend), whether icons are denoised (denoise) and what makes the model's files (processor: the UGC
- * server itself, or LU Toolbox in Blender). The UGC settings give the defaults; staff may pick others for one make (the
- * dashboard, /reprocessproperty), and each made model records what made it. Written as the chosen names in this order,
- * separated by spaces ("embree oidn", "toolbox-blender"); a choice left out is the setting's.
- */
+// A one-time override applies only to this make. Never pass arbitrary database text to COP2.
 namespace UgcProcessOptions {
-	inline constexpr std::string_view RAYS[] = { "embree", "hiprt", "embree-gpu" };
-	inline constexpr std::string_view DENOISE[] = { "off", "oidn" };
-	// native: the UGC server's own pipeline; toolbox-blender: LU Toolbox itself in a headless Blender (UgcToolbox)
-	inline constexpr std::string_view PROCESSOR[] = { "native", "toolbox-blender" };
-	inline constexpr std::string_view NATIVE = PROCESSOR[0];
-	inline constexpr std::string_view TOOLBOX_BLENDER = PROCESSOR[1];
-	// Hidden-face methods earlier versions' options named (stored options still have them): read and ignored
-	inline constexpr std::string_view RETIRED[] = { "toolbox", "fast" };
+	inline constexpr std::string_view BACKENDS[] = { "cpu", "gpu", "auto" };
+	using Choice = std::string;
 
-	struct Choice {
-		std::string rays;      // one of RAYS, or empty for the setting
-		std::string denoise;   // one of DENOISE, or empty
-		std::string processor; // one of PROCESSOR, or empty
-
-		bool Empty() const { return rays.empty() && denoise.empty() && processor.empty(); }
-	};
-
-	template<size_t N>
-	inline bool Contains(const std::string_view (&names)[N], std::string_view word) {
-		return std::find(std::begin(names), std::end(names), word) != std::end(names);
-	}
-
-	// The words, in any order ("oidn embree"); "default" or "-" leave a choice to the setting, retired words are
-	// skipped and builtin is embree. False on an unknown word or two words for one choice.
 	inline bool Parse(std::string_view text, Choice& choice) {
-		choice = {};
-		size_t start = 0;
-		while (start < text.size()) {
-			while (start < text.size() && (text[start] == ' ' || text[start] == ',')) start++;
-			size_t end = start;
-			while (end < text.size() && text[end] != ' ' && text[end] != ',') end++;
-			auto word = text.substr(start, end - start);
-			start = end;
-			if (word.empty() || word == "default" || word == "-" || Contains(RETIRED, word)) continue;
-			// builtin, the ray backend Embree replaced, is embree
-			if (word == "builtin") word = "embree";
-			std::string* slot = Contains(RAYS, word) ? &choice.rays : Contains(DENOISE, word) ? &choice.denoise
-				: Contains(PROCESSOR, word) ? &choice.processor : nullptr;
-			if (!slot || !slot->empty()) return false;
-			*slot = std::string(word);
+		choice.clear();
+		if (text.empty() || text == "default" || text == "-") return true;
+		for (auto name : BACKENDS) {
+			if (name == text) {
+				choice = name;
+				return true;
+			}
 		}
-		return true;
+		return false;
 	}
 
-	// The choices made, in order ("embree oidn", "embree off toolbox-blender"); empty when all are the settings'
-	inline std::string ToString(const Choice& choice) {
-		std::string text;
-		for (const auto* part : { &choice.rays, &choice.denoise, &choice.processor }) {
-			if (part->empty()) continue;
-			if (!text.empty()) text += ' ';
-			text += *part;
-		}
-		return text;
-	}
+	inline std::string ToString(const Choice& choice) { return choice; }
 }

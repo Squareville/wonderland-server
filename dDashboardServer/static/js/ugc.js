@@ -135,17 +135,11 @@
 
 	// ---- processing options (docs/UgcServer.md, "Processing options"): the settings pick what every make uses; "Make again with…" another for one make ----
 
-	var OPTION_LABELS = { embree: 'Embree (CPU)', hiprt: 'HIPRT (GPU)', 'embree-gpu': 'Embree (Intel GPU)', off: 'no denoise', oidn: 'Open Image Denoise',
-		native: 'UGC server', 'toolbox-blender': 'LU Toolbox (Blender)' };
-	var OPTION_GROUPS = [['rays', 'Ray tracer'], ['denoise', 'Denoise icons'], ['processor', 'Made by']];
-	var options = null; // /api/ugc/options: choices and the settings' defaults
-	// Stored options ("embree off", "hiprt oidn toolbox-blender") in words; no processor word: the UGC server's own
+	var OPTION_LABELS = { cop2: 'COP2', cpu: 'CPU', gpu: 'GPU', auto: 'Automatic' };
+	var OPTION_GROUPS = [['backend', 'COP2 backend']];
+	var options = null;
 	function optionsText(text) {
-		var words = String(text || '').split(/[ ,]+/).filter(function (w) { return w && w !== 'toolbox' && w !== 'fast'; });
-		if (!words.length) return '';
-		words = words.map(function (w) { return w === 'builtin' ? 'embree' : w; });
-		if (words.indexOf('toolbox-blender') < 0 && words.indexOf('native') < 0) words.push('native');
-		return words.map(function (w) { return OPTION_LABELS[w] || w; }).join(', ');
+		return String(text || '').split(/[ ,]+/).map(function (w) { return OPTION_LABELS[w] || w; }).join(' ');
 	}
 	// A "Make again with…" dropdown: a form with each choice preset to the settings' default, for one make only
 	function withMenu(target, label) {
@@ -815,7 +809,7 @@
 	$('optionsCard').addEventListener('toggle', function () { if (this.open) loadOptions(); });
 
 	if (window.Live) Live.on('ugc', load);
-	// A changed ray tracer, denoise or processor setting changes what new makes use
+	// A changed backend changes what new makes use
 	if (window.Live) Live.on('settings', loadOptions);
 
 	var linked = readUrl();
