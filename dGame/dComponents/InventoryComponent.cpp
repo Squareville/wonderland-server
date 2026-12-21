@@ -1200,13 +1200,15 @@ void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
 	};
 	if (!Inventory::IsValidItem(item->GetLot())) return decision("invalid-lot");
 
-	// A pet's item is summoned, not equipped
+	// In model mode the client equips pets in the same placement slot as other models.
 	const auto* const petControl = m_Parent->GetComponent<PetControlComponent>();
 	// Temp items should be equippable but other transfer items shouldn't be (for example the instruments in RB)
 	if (item->IsEquipped()) return decision("already-equipped");
 	if (item->GetInventory()->GetType() != TEMP_ITEMS && IsTransferInventory(item->GetInventory()->GetType()))
 		return decision("transfer-bag");
-	if (petControl && petControl->IsPet(item->GetSubKey())) return decision("pet");
+	const bool building = PropertyEditorComponent::InBuildMode(m_Parent);
+	if (petControl && petControl->IsPet(item->GetSubKey()) &&
+		(!building || item->GetInventory()->GetType() != eInventoryType::MODELS)) return decision("pet");
 
 	auto* character = m_Parent->GetCharacter();
 
@@ -1264,7 +1266,6 @@ void InventoryComponent::EquipItem(Item* item, const bool skipChecks) {
 			return decision("car");
 		}
 
-		const auto building = PropertyEditorComponent::InBuildMode(m_Parent);
 		const auto type = static_cast<eItemType>(item->GetInfo().itemType);
 
 		// FreeBuild models use the equipment slot only for placement.

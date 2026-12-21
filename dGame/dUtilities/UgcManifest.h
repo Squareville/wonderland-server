@@ -98,6 +98,8 @@ namespace UgcManifest {
 	// ServesModels() and the UGC server made this model's mesh: the model's LXFML isn't sent when a property loads, the
 	// client downloads the served mesh, and builds the model's physics from the LXFML sent when it asks for the HKX
 	bool ServesMesh(LWOOBJID blueprintId);
+	enum class Presentation { Ordinary, Pending, Quadruped };
+	Presentation PresentationFor(LWOOBJID blueprintId);
 	bool IsQuadruped(LWOOBJID blueprintId);
 
 	void OnRequest(const SystemAddress& sysAddr, LWOOBJID blueprintId, eUgcResourceType resourceType);
@@ -111,6 +113,12 @@ namespace UgcManifest {
 	// so their client loads the property again with the new meshes. Returns how many models were queued.
 	// `options`: the processing options for this make (UgcProcessOptions, e.g. "cpu"), empty: the UGC settings'
 	size_t ReprocessProperty(LWOOBJID propertyId, const std::string& options = "");
+
+	// The model briefly enters MODELS on its way into brick mode, before the client asks for its icon.
+	void HoldBrickModeIcon(const SystemAddress& sysAddr, LWOOBJID blueprintId);
+
+	// Keep the original DDS request while the model is placed. The client may only ask once.
+	void SetIconSuspended(const SystemAddress& sysAddr, LWOOBJID blueprintId, bool suspended);
 
 	// A client left (or went back to character select): its waiting requests and pending switches are dropped
 	void OnDisconnect(const SystemAddress& sysAddr);

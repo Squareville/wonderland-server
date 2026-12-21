@@ -5,12 +5,18 @@
 #include <gtest/gtest.h>
 
 #include "BBBComponent.h"
+#include "PetControlComponent.h"
+#include "PropertyEditorComponent.h"
+#include "UgcManifest.h"
+#include "PacketTestUtils.h"
+#include "dConfig.h"
 #include "BrickByBrick.h"
 #include "BuildingMessages.h"
 #include "CDClientDatabase.h"
 #include "CDClientManager.h"
 #include "CDComponentsRegistryTable.h"
 #include "CDItemComponentTable.h"
+#include "eItemType.h"
 #include "Character.h"
 #include "CharacterComponent.h"
 #include "ClientPackets.h"
@@ -62,6 +68,11 @@ namespace {
 	// Keeps the UGC rows a session writes, and hands out real persistent ids
 	class BbbDatabase : public TestSQLDatabase {
 	public:
+		bool iconsReady{};
+		std::optional<IUgc::FileChecksum> GetUgcFileChecksum(const LWOOBJID, const std::string_view file) override {
+			if (iconsReady && file == "icon.dds") return IUgc::FileChecksum{ "00112233445566778899aabbccddeeff", 42 };
+			return std::nullopt;
+		}
 		std::vector<UgcRow> ugc;
 		std::vector<UnsplitRow> unsplit;
 	
@@ -1036,4 +1047,117 @@ TEST_F(BBBSessionTests, APlacedBrickBuiltModelUsesItsBlueprint) {
 	EXPECT_EQ(models[0].lot, BrickByBrick::MODEL_OBJECT_LOT);
 	EXPECT_EQ(models[0].blueprintId, 0x1000000000000444LL);
 	EXPECT_TRUE(db->ugc.empty());
+}
+
+TEST_F(BBBSessionTests, PlacingLastCopyPausesIconUntilPickupWithoutAnotherRequest) {
+	Game::config->SetDatabaseValues({ { "ugc_manifest", "1" } }, {});
+	constexpr LWOOBJID blueprint = 0x1000000000000100LL;
+	const auto client = ClientAddress();
+	auto visitor = client;
+	++visitor.port;
+	auto* first = GiveModel(MODELS, blueprint);
+	auto* second = GiveModel(MODELS, blueprint);
+	auto* other = GiveModel(MODELS, blueprint + 1);
+	GiveModel(MODELS, blueprint + 1);
+	UgcManifest::OnRequest(client, blueprint, eUgcResourceType::DDS);
+	UgcManifest::OnRequest(visitor, blueprint, eUgcResourceType::DDS);
+	UgcManifest::OnRequest(client, blueprint + 1, eUgcResourceType::DDS);
+	first->SetCount(0, true, false);
+	second->SetCount(0, true, false);
+	other->SetCount(0, true, false);
+	db->iconsReady = true;
+	EXPECT_TRUE(PacketTestUtils::Capture([&] { UgcManifest::OnRequest(client, blueprint, eUgcResourceType::DDS); }).empty());
+	auto update = [] { return PacketTestUtils::Capture([] { UgcManifest::Update(); }); };
+	const auto sent = update();
+	ASSERT_EQ(sent.size(), 2u);
+	EXPECT_EQ(sent[0].sysAddr, visitor);
+	EXPECT_EQ(sent[1].sysAddr, client);
+
+	GiveModel(MODELS, blueprint);
+	const auto resumed = update();
+	ASSERT_EQ(resumed.size(), 1u);
+	EXPECT_EQ(resumed[0].sysAddr, client);
+	EXPECT_TRUE(update().empty());
+	UgcManifest::OnDisconnect(client);
+	UgcManifest::OnDisconnect(visitor);
+}
+
+TEST_F(BBBSessionTests, OwnedPetCanBePlacedAndPickedUpWithoutLosingItsIdentity) {
+	constexpr LWOOBJID petId = 0x1000000000000901LL;
+	auto& info = CDClientManager::GetEntriesMutable<CDItemComponentTable>().at(97000 + PREMADE);
+	info.itemType = static_cast<int32_t>(eItemType::PET_INVENTORY_ITEM);
+	info.equipLocation = "Extra_1";
+	auto* pets = player->AddComponent<PetControlComponent>(-1);
+	auto* editor = player->AddComponent<PropertyEditorComponent>(-1);
+	pets->SetDatabasePet(petId, DatabasePet{ PREMADE, "Poppy", 2 });
+	auto* item = Give(PREMADE, 1, MODELS);
+	item->SetSubKey(petId);
+	inventory->EquipItem(item);
+	EXPECT_FALSE(item->IsEquipped());
+	editor->SetBuildMode(true);
+	inventory->EquipItem(item);
+	ASSERT_TRUE(item->IsEquipped());
+	ASSERT_EQ(property->PlaceModelFromItem(*player, *item, NiPoint3(1, 2, 3), QuatUtils::IDENTITY), petId);
+	ASSERT_EQ(property->GetModels().size(), 1u);
+	EXPECT_EQ(inventory->FindItemBySubKey(petId, MODELS), nullptr);
+	property->DeleteModel(*player, property->GetModels().begin()->first, 0);
+	EXPECT_TRUE(property->GetModels().empty());
+	const auto* returned = inventory->FindItemBySubKey(petId, MODELS);
+	ASSERT_NE(returned, nullptr);
+	EXPECT_EQ(returned->GetLot(), PREMADE);
+	EXPECT_EQ(pets->GetDatabasePet(petId).name, "Poppy");
+	EXPECT_TRUE(db->ugc.empty());
+}
+
+TEST_F(BBBSessionTests, ReadyIconWaitsThroughBrickModeTransferAndReturnsOnceOnCancel) {
+	Game::config->SetDatabaseValues({ { "ugc_manifest", "1" } }, {});
+	db->iconsReady = true;
+	constexpr LWOOBJID bp = 0x1000000000000100LL;
+	const auto client = ClientAddress();
+	auto* model = GiveModel(MODELS, bp);
+	const auto key = model->GetSubKey();
+	ASSERT_EQ(property->PlaceModelFromItem(*player, *model, NiPoint3(1, 2, 3), QuatUtils::IDENTITY), key);
+	ASSERT_EQ(property->GetModels().size(), 1u);
+	property->DeleteModel(*player, property->GetModels().begin()->first, 2);
+	auto* returned = inventory->FindItemBySubKey(key, MODELS);
+	ASSERT_NE(returned, nullptr);
+	const auto request = [&] { UgcManifest::OnRequest(client, bp, eUgcResourceType::DDS); };
+	const auto update = [] { UgcManifest::Update(); };
+	EXPECT_TRUE(PacketTestUtils::Capture(request).empty());
+	EXPECT_TRUE(PacketTestUtils::Capture(update).empty());
+	GameMessages::BBBLoadItemRequest load;
+	load.itemID = returned->GetId();
+	ASSERT_TRUE(Deliver(load, *player, player.get()));
+	EXPECT_EQ(BagOf(load.itemID), MODELS_IN_BBB);
+	EXPECT_TRUE(PacketTestUtils::Capture(request).empty());
+	EXPECT_TRUE(PacketTestUtils::Capture(update).empty());
+	ASSERT_TRUE(LeaveBrickMode());
+	EXPECT_EQ(BagOf(load.itemID), MODELS);
+	const auto sent = PacketTestUtils::Capture(update);
+	EXPECT_EQ(sent.size(), 1u);
+	if (!sent.empty()) EXPECT_EQ(sent.front().sysAddr, client);
+	EXPECT_TRUE(PacketTestUtils::Capture(update).empty());
+	UgcManifest::OnDisconnect(client);
+}
+
+TEST_F(BBBSessionTests, BrickModeIconHoldIsLocalAndNeedsAClientRequest) {
+	Game::config->SetDatabaseValues({ { "ugc_manifest", "1" } }, {});
+	db->iconsReady = true;
+	constexpr LWOOBJID bp = 0x1000000000000100LL;
+	const auto client = ClientAddress();
+	auto visitor = client;
+	++visitor.port;
+	auto request = [&](const SystemAddress& address) {
+		return PacketTestUtils::Capture([&] { UgcManifest::OnRequest(address, bp, eUgcResourceType::DDS); });
+	};
+	UgcManifest::HoldBrickModeIcon(client, bp);
+	EXPECT_EQ(request(visitor).size(), 1u);
+	UgcManifest::SetIconSuspended(client, bp, false);
+	EXPECT_TRUE(PacketTestUtils::Capture([] { UgcManifest::Update(); }).empty());
+	EXPECT_EQ(request(client).size(), 1u);
+
+	UgcManifest::HoldBrickModeIcon(client, bp);
+	EXPECT_TRUE(request(client).empty());
+	UgcManifest::OnDisconnect(client);
+	EXPECT_EQ(request(client).size(), 1u);
 }

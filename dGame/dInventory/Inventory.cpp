@@ -1,4 +1,7 @@
 #include "InventoryTrace.h"
+#include "BrickByBrick.h"
+#include "UgcManifest.h"
+#include <algorithm>
 #include "Inventory.h"
 #include "GameMessages.h"
 #include "InventoryMessages.h"
@@ -223,6 +226,10 @@ void Inventory::AddManagedItem(Item* item) {
 		INVENTORY_TRACE("add bag=%d slot=%u item=%llu lot=%d sub=%llu", int(type), slot, id, item->GetLot(), item->GetSubKey());
 
 	free--;
+	if (type == eInventoryType::MODELS && item->GetLot() == BrickByBrick::MODEL_ITEM_LOT && component && component->GetParent()) {
+		const auto blueprint = BrickByBrick::ConfigObjectId(item->GetConfig(), u"blueprintid");
+		if (blueprint) UgcManifest::SetIconSuspended(component->GetParent()->GetSystemAddress(), blueprint, false);
+	}
 }
 
 void Inventory::RemoveManagedItem(Item* item) {
@@ -237,8 +244,21 @@ void Inventory::RemoveManagedItem(Item* item) {
 	if (type == eInventoryType::ITEMS || type == eInventoryType::MODELS)
 		INVENTORY_TRACE("remove bag=%d slot=%u item=%llu lot=%d sub=%llu", int(type), item->GetSlot(), id, item->GetLot(), item->GetSubKey());
 	items.erase(id);
-
 	free++;
+
+	// A late DDS can land on the first Items slot after the model was placed.
+	// Requests identify a blueprint, so keep the reply for any remaining copy.
+	if (type != eInventoryType::MODELS || item->GetLot() != BrickByBrick::MODEL_ITEM_LOT || !component) return;
+	const auto blueprint = BrickByBrick::ConfigObjectId(item->GetConfig(), u"blueprintid");
+	if (!blueprint || HasModelBlueprint(blueprint)) return;
+	if (auto* player = component->GetParent()) UgcManifest::SetIconSuspended(player->GetSystemAddress(), blueprint, true);
+}
+
+bool Inventory::HasModelBlueprint(const LWOOBJID blueprint) const {
+	return std::ranges::any_of(items | std::views::values, [blueprint](const Item* other) {
+		return other && other->GetLot() == BrickByBrick::MODEL_ITEM_LOT &&
+			BrickByBrick::ConfigObjectId(other->GetConfig(), u"blueprintid") == blueprint;
+	});
 }
 
 void Inventory::RetireItem(Item* item) {

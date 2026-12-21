@@ -21,6 +21,8 @@ class ModelComponentTests : public GameDependenciesTest {
 protected:
 	void SetUp() override {
 		SetUpDependencies();
+		// Register the ordinary premade LOT without a pet component.
+		CDClientManager::GetEntriesMutable<CDComponentsRegistryTable>().insert_or_assign(12504, 0);
 		CDClientManager::GetEntriesMutable<CDComponentsRegistryTable>().insert_or_assign(static_cast<uint64_t>(info.lot), 0);
 	}
 
@@ -116,6 +118,7 @@ TEST_F(ModelComponentTests, ModelBehaviorsIsTheBehaviorCount) {
 // model, type 0), the registry's physics id kept. DLU's components and motion state follow the same config
 TEST_F(ModelComponentTests, PhysicsFollowsModelBehaviors) {
 	constexpr LOT PREMADE = 7001;
+	constexpr LOT TERRIER = 3254;
 	// Loading the object looks up its destroyable's faction
 	CDClientDatabase::Connect(":memory:");
 	CDClientDatabase::ExecuteDML("CREATE TABLE IF NOT EXISTS Factions (faction INTEGER, enemyList TEXT);");
@@ -124,10 +127,13 @@ TEST_F(ModelComponentTests, PhysicsFollowsModelBehaviors) {
 		registry.insert_or_assign(static_cast<uint64_t>(type) << 32 | static_cast<uint64_t>(lot), id);
 		registry.insert_or_assign(static_cast<uint64_t>(lot), 0);
 	};
+	add(TERRIER, eReplicaComponentType::PET, 11);
+	add(TERRIER, eReplicaComponentType::CONTROLLABLE_PHYSICS, 3002);
+	add(TERRIER, eReplicaComponentType::MODEL, 1);
 	add(PREMADE, eReplicaComponentType::SIMPLE_PHYSICS, 3001);
 	add(PREMADE, eReplicaComponentType::MODEL, 1);
 	add(14, eReplicaComponentType::MODEL, 1);
-	for (const LOT lot : { PREMADE, 14 }) {
+	for (const LOT lot : { PREMADE, TERRIER, 14 }) {
 		CDObjects object{};
 		object.id = lot;
 		CDClientManager::GetEntriesMutable<CDObjectsTable>().insert_or_assign(lot, object);
@@ -135,6 +141,7 @@ TEST_F(ModelComponentTests, PhysicsFollowsModelBehaviors) {
 
 	struct Case { LOT lot; std::string behaviors; std::optional<int32_t> modelType; bool controllable; int32_t physicsId; uint32_t motion; };
 	const std::vector<Case> cases{
+		{ TERRIER, "0,0,0,0,0", std::nullopt, false, 3002, SimplePhysicsComponent::MOTION_TYPE_KEYFRAMED },
 		{ PREMADE, "0,0,0,0,0", std::nullopt, false, 3001, SimplePhysicsComponent::MOTION_TYPE_KEYFRAMED },
 		{ PREMADE, "5,0,0,0,0", std::nullopt, false, 3001, SimplePhysicsComponent::MOTION_TYPE_DYNAMIC },
 		{ PREMADE, "5,0,0,0,0", 0, true, 3001, 0 },
@@ -258,4 +265,28 @@ TEST_F(ModelComponentTests, APickedUpModelKeepsItsType) {
 		model.SetVar<int32_t>(u"modelType", 0);
 		EXPECT_EQ(PropertyManagementComponent::ItemPhysicsType(model), 0);
 	}
+}
+
+TEST_F(ModelComponentTests, VanillaPetKeepsAnimationAfterPickupAndReload) {
+	constexpr LOT mantis = 5642;
+	auto& registry = CDClientManager::GetEntriesMutable<CDComponentsRegistryTable>();
+	registry.insert_or_assign(mantis, 21);
+	registry.insert_or_assign(static_cast<uint64_t>(eReplicaComponentType::PET) << 32 | mantis, 21);
+
+	LwoNameValue item;
+	item.Insert<int32_t>(u"userModelPhysicsType", -1);
+	const auto fromItem = PropertyManagementComponent::PlacedModelType(item);
+	ASSERT_EQ(fromItem, 2);
+	const auto check = [&](const std::optional<int32_t> type, const bool fromBackpack) {
+		LwoNameValue config;
+		if (fromBackpack) config.Insert<int32_t>(u"modelType", type.value());
+		PropertyManagementComponent::InsertModelConfig(config, mantis, 42, type);
+		EXPECT_EQ(config.find(u"modelType")->second->GetValueAsString(), "-1");
+		EXPECT_EQ(config.find(u"preventRenderWrapping"), config.end());
+		ASSERT_NE(config.find(u"modelBehaviors"), config.end());
+		EXPECT_EQ(config.find(u"modelBehaviors")->second->GetValueAsString(), "0");
+	};
+	check(std::nullopt, false);
+	check(fromItem, true);
+	check(2, false); // Existing saved placement
 }

@@ -230,7 +230,14 @@ void PetControlComponent::SpawnPet(Item* item) {
 	if (built) {
 		const auto blueprint = BrickByBrick::ConfigObjectId(item->GetConfig(), u"blueprintid");
 		if (!UgcManifest::IsQuadruped(blueprint)) return;
-		if (nativeProbe) ConfigureNativeProbe(info, blueprint, Game::config->GetValue("ugc_pet_kfm_control") == std::to_string(blueprint));
+		if (nativeProbe) {
+			const bool cached = Game::config->GetValue("ugc_pet_kfm_control") == std::to_string(blueprint);
+			ConfigureNativeProbe(info, blueprint, cached);
+			if (!cached && Game::config->GetValue("ugc_pet_wrapper_probe") == "1") {
+				info.settings.Insert<bool>(u"preventRenderWrapping", false);
+				LOG("[brick-pet] shared wrapper requested for bp=%llu", blueprint);
+			}
+		}
 		else {
 			info.settings.Insert<LWOOBJID>(u"blueprintid", blueprint);
 			info.settings.Insert<LWOOBJID>(u"userModelID", item->GetSubKey());

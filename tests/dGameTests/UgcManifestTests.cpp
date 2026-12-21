@@ -1,4 +1,9 @@
 #include "UgcManifest.h"
+#include "PropertyManagementComponent.h"
+#include "Entity.h"
+#include "EntityManager.h"
+#include "CDClientManager.h"
+#include "CDComponentsRegistryTable.h"
 
 #include "ClientPackets.h"
 #include "dConfig.h"
@@ -263,6 +268,11 @@ namespace {
 	// A property with four placed models: 1234 (made) twice, 5678 (not made) and a prefab without a blueprint
 	class PropertyDatabase : public TestSQLDatabase {
 	public:
+		IUgc::ProcessInfo info{};
+		std::optional<IUgc::ProcessInfo> GetUgcProcessInfo(const LWOOBJID id) override {
+			if (id == 1234) return info;
+			return std::nullopt;
+		}
 		std::vector<IPropertyContents::Model> GetPropertyModels(const LWOOBJID&) override {
 			std::vector<IPropertyContents::Model> models(4);
 			models[0].ugcId = 1234;
@@ -291,4 +301,38 @@ TEST_F(UgcManifestRequestTests, PropertyLoadSendsTheServedChecksums) {
 	// Models not served: nothing
 	Settings("1", "0");
 	EXPECT_TRUE(Capture([] { EXPECT_EQ(UgcManifest::OnPropertyLoading(Client(), 42), 0); }).empty());
+}
+
+TEST_F(UgcManifestRequestTests, PendingBuildAndRecognizedPetSkipGenericWrapper) {
+	auto* db = new PropertyDatabase();
+	Database::_setDatabase(db);
+	Game::config->SetDatabaseValues({ { "ugc_manifest", "1" }, { "ugc_manifest_models", "1" }, { "ugc_quadrupeds", "1" } }, {});
+	auto check = [](bool skip, int type) {
+		LwoNameValue config;
+		config.Insert<LWOOBJID>(u"blueprintid", 1234);
+		PropertyManagementComponent::InsertModelConfig(config, 14, 42);
+		EXPECT_EQ(config.find(u"preventRenderWrapping") != config.end(), skip);
+		EXPECT_EQ(config.find(u"modelType")->second->GetValueAsString(), std::to_string(type));
+	};
+	check(true, 2);
+	EntityInfo info{};
+	info.lot = 14;
+	CDClientManager::GetEntriesMutable<CDComponentsRegistryTable>().insert_or_assign(static_cast<uint64_t>(info.lot), 0);
+	info.settings.Insert<LWOOBJID>(u"blueprintid", 1234);
+	PropertyManagementComponent::InsertModelConfig(info.settings, 14, 42);
+	Entity placed(42, info);
+	Game::entityManager->_addEntity(&placed);
+	EXPECT_TRUE(placed.GetVar<bool>(u"preventRenderWrapping"));
+	db->info.state = IUgc::eProcessState::DONE;
+	check(false, 2);
+	UgcManifest::OnModelsMade({ 1234 });
+	EXPECT_FALSE(placed.HasVar(u"preventRenderWrapping"));
+	db->info.details = "test quadruped-pet";
+	check(true, -1);
+	UgcManifest::OnModelsMade({ 1234 });
+	EXPECT_TRUE(placed.GetVar<bool>(u"preventRenderWrapping"));
+	EXPECT_EQ(placed.GetVarAs<int32_t>(u"modelType"), -1);
+	Game::entityManager->_removeEntity(placed.GetObjectID());
+	Settings("1", "0");
+	check(false, 2);
 }

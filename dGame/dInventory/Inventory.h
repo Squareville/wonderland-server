@@ -126,6 +126,7 @@ public:
 	 * @param item
 	 */
 	void RemoveManagedItem(Item* item);
+	bool HasModelBlueprint(LWOOBJID blueprint) const;
 
 	/**
 	 * Takes ownership of an item that was taken out of the inventory. Code still holding the item can use it until

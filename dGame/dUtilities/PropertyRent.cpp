@@ -19,6 +19,9 @@
 #include "Logger.h"
 #include "Mail.h"
 #include "BrickByBrick.h"
+#include "Inventory.h"
+#include "eItemType.h"
+#include "eObjectBits.h"
 #include "EffectsMessages.h"
 #include "ObjectIDManager.h"
 #include "IPropertyContents.h"
@@ -194,6 +197,10 @@ namespace PropertyRent {
 			mail.itemLOT = BrickByBrick::MODEL_ITEM_LOT;
 			mail.itemSubkey = model.id;
 			mail.itemConfig = BrickByBrick::ModelItemConfig(model.ugcId, model.id, behaviors).ToLines();
+		} else if (!GeneralUtils::CheckBit(model.id, static_cast<uint32_t>(eObjectBits::CLIENT)) &&
+			static_cast<eItemType>(Inventory::FindItemComponent(model.lot).itemType) == eItemType::PET_INVENTORY_ITEM) {
+			// Owned pets use the pet ID. Ordinary premade placements get a new ID with the client bit.
+			mail.itemSubkey = model.id;
 		}
 		mail.itemID = ObjectIDManager::GetPersistentID();
 		Database::Get()->InsertNewMail(mail);

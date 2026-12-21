@@ -50,10 +50,27 @@ namespace {
 		LWOOBJID blueprintId{};
 		eUgcResourceType resourceType{};
 		std::chrono::steady_clock::time_point since;
+		bool suspended{};
+		bool requested{};
 	};
 
 	std::vector<Waiting> g_Waiting;
 	std::chrono::steady_clock::time_point g_NextRetry{};
+
+	auto FindIcon(const SystemAddress& address, LWOOBJID blueprint) {
+		return std::ranges::find_if(g_Waiting, [&](const Waiting& request) {
+			return request.sysAddr == address && request.blueprintId == blueprint;
+		});
+	}
+
+	void QueueIcon(const SystemAddress& sysAddr, LWOOBJID blueprintId, bool hold) {
+		if (g_Waiting.size() >= MAX_WAITING) {
+			const auto parked = std::ranges::find(g_Waiting, true, &Waiting::suspended);
+			g_Waiting.erase(parked == g_Waiting.end() ? g_Waiting.begin() : parked);
+		}
+		g_Waiting.push_back({ sysAddr, blueprintId, eUgcResourceType::DDS, std::chrono::steady_clock::now(), hold, !hold });
+	}
+
 	// LXFMLs sent to clients (building those models) and the switches to served meshes waiting for them
 	UgcManifest::ServedMeshSwitches g_Switches;
 	std::map<LWOOBJID, IUgc::FileChecksum> g_LxfmlChecksums;
@@ -233,10 +250,17 @@ bool UgcManifest::ServesModels() {
 	return ManifestOn() && ModelsOn();
 }
 
-bool UgcManifest::IsQuadruped(const LWOOBJID id) {
-	if (!id || !ServesModels() || Game::config->GetValue("ugc_quadrupeds") != "1") return false;
+UgcManifest::Presentation UgcManifest::PresentationFor(const LWOOBJID id) {
+	if (!id || !ServesModels() || Game::config->GetValue("ugc_quadrupeds") != "1") return Presentation::Ordinary;
 	const auto info = Database::Get()->GetUgcProcessInfo(id);
-	return info && info->state == IUgc::eProcessState::DONE && info->details.ends_with(" quadruped-pet") && MeshMade(id);
+	if (!info) return Presentation::Ordinary;
+	if (info->state == IUgc::eProcessState::PENDING) return Presentation::Pending;
+	if (info->state == IUgc::eProcessState::DONE && info->details.ends_with(" quadruped-pet") && MeshMade(id)) return Presentation::Quadruped;
+	return Presentation::Ordinary;
+}
+
+bool UgcManifest::IsQuadruped(const LWOOBJID id) {
+	return PresentationFor(id) == Presentation::Quadruped;
 }
 
 bool UgcManifest::ServesMesh(const LWOOBJID blueprintId) {
@@ -268,16 +292,17 @@ void UgcManifest::OnRequest(const SystemAddress& sysAddr, LWOOBJID blueprintId, 
 	}
 
 	INVENTORY_TRACE("icon-request bp=%llu", blueprintId);
+	if (auto it = FindIcon(sysAddr, blueprintId); it != g_Waiting.end()) {
+		it->requested = true;
+		if (it->suspended) INVENTORY_TRACE("icon-deferred bp=%llu", blueprintId);
+		return;
+	}
 	if (TryAnswerIcon(sysAddr, blueprintId, resourceType)) return;
 	INVENTORY_TRACE("icon-wait bp=%llu", blueprintId);
 	// Not made yet: a client wants it, so a model still in its quiet period after a save is made now (as when a client
 	// asks the UGC server for it), and the request is answered when it's made
 	Database::Get()->ExpediteUgcModel(blueprintId);
-	for (const auto& waiting : g_Waiting) {
-		if (waiting.sysAddr == sysAddr && waiting.blueprintId == blueprintId && waiting.resourceType == resourceType) return;
-	}
-	if (g_Waiting.size() >= MAX_WAITING) g_Waiting.erase(g_Waiting.begin());
-	g_Waiting.push_back({ sysAddr, blueprintId, resourceType, std::chrono::steady_clock::now() });
+	QueueIcon(sysAddr, blueprintId, false);
 }
 
 void UgcManifest::SwitchClient(const SystemAddress& sysAddr, const LWOOBJID blueprintId, const IUgc::FileChecksum& checksum, const std::vector<LWOOBJID>& modelIds) {
@@ -390,8 +415,29 @@ void UgcManifest::Update() {
 	if (g_Waiting.empty() || now < g_NextRetry) return;
 	g_NextRetry = now + RETRY_INTERVAL;
 	std::erase_if(g_Waiting, [now](const Waiting& waiting) {
-		return now - waiting.since > MAX_WAIT || TryAnswerIcon(waiting.sysAddr, waiting.blueprintId, waiting.resourceType);
+		return now - waiting.since > MAX_WAIT || (!waiting.suspended && TryAnswerIcon(waiting.sysAddr, waiting.blueprintId, waiting.resourceType));
 	});
+}
+
+void UgcManifest::HoldBrickModeIcon(const SystemAddress& sysAddr, const LWOOBJID blueprintId) {
+	if (!blueprintId || sysAddr == UNASSIGNED_SYSTEM_ADDRESS || !ManifestOn()) return;
+	if (FindIcon(sysAddr, blueprintId) == g_Waiting.end()) QueueIcon(sysAddr, blueprintId, true);
+	else SetIconSuspended(sysAddr, blueprintId, true);
+	INVENTORY_TRACE("icon-brick-mode bp=%llu", blueprintId);
+}
+
+void UgcManifest::SetIconSuspended(const SystemAddress& sysAddr, const LWOOBJID blueprintId, const bool suspended) {
+	auto it = FindIcon(sysAddr, blueprintId);
+	if (it == g_Waiting.end() || it->suspended == suspended) return;
+	if (!suspended && !it->requested) {
+		// A cached icon needs no unsolicited reply when the model comes back.
+		g_Waiting.erase(it);
+		return;
+	}
+	it->suspended = suspended;
+	// Run after the inventory add has been sent, outside the item constructor.
+	if (!suspended) g_NextRetry = {};
+	INVENTORY_TRACE("icon-%s bp=%llu", suspended ? "suspended" : "resumed", blueprintId);
 }
 
 void UgcManifest::OnDisconnect(const SystemAddress& sysAddr) {
@@ -424,12 +470,6 @@ namespace {
 			if (shown.empty()) continue;
 			const auto checksum = Database::Get()->GetUgcFileChecksum(pending.blueprintId, "model.nif");
 			if (!checksum || checksum->md5.size() != 32) continue;
-			if (UgcManifest::IsQuadruped(pending.blueprintId)) {
-				for (auto id : shown) {
-					auto* model = Game::entityManager->GetEntity(id);
-					if (model && model->GetVarAs<int32_t>(u"modelType") == 2) model->SetVar<int32_t>(u"modelType", -1);
-				}
-			}
 			UgcManifest::SwitchClient(pending.sysAddr, pending.blueprintId, *checksum, shown);
 			g_Switches.Delivered(pending.sysAddr, pending.blueprintId);
 			LOG("Switching %s to the served mesh of model %llu (%zu placed)", pending.sysAddr.ToString(), static_cast<unsigned long long>(pending.blueprintId), shown.size());
@@ -475,13 +515,25 @@ void UgcManifest::OnModelsMade(const std::vector<LWOOBJID>& blueprintIds) {
 	if (!ServesModels() || !Game::entityManager) return;
 
 	const auto& players = PlayerManager::GetAllPlayers();
-	if (players.empty()) return;
 	const auto models = Game::entityManager->GetEntitiesByLOT(BrickByBrick::MODEL_OBJECT_LOT);
 	const auto now = std::chrono::steady_clock::now();
 	for (const auto id : blueprintIds) {
 		// Models of a /reprocessproperty: the players are reloaded once they're all made
 		if (g_PropertyReload && g_PropertyReload->blueprintIds.contains(id)) continue;
-		const auto placed = std::count_if(models.begin(), models.end(), [id](Entity* model) { return model && model->GetVar<LWOOBJID>(u"blueprintid") == id; });
+		size_t placed = 0;
+		std::optional<Presentation> presentation;
+		for (auto* model : models) {
+			if (!model || model->GetVar<LWOOBJID>(u"blueprintid") != id) continue;
+			++placed;
+			// Update even out-of-scope placements before the next client construction.
+			if (!presentation) presentation = PresentationFor(id);
+			if (*presentation == Presentation::Quadruped) {
+				model->SetVar<bool>(u"preventRenderWrapping", true);
+				if (model->GetVarAs<int32_t>(u"modelType") == 2) model->SetVar<int32_t>(u"modelType", -1);
+			} else if (*presentation == Presentation::Ordinary) {
+				model->RemoveVar(u"preventRenderWrapping");
+			}
+		}
 		if (placed == 0) continue;
 		// Recent loads wait for the temporary client build. The builder switches immediately.
 		for (auto* const player : players) {

@@ -3,7 +3,6 @@
 #include "PropertyEditorComponent.h"
 #include "UgcManifest.h"
 #include "PetControlComponent.h"
-#include "PetComponent.h"
 #include "ObjectMessages.h"
 #include "PropertyRent.h"
 #include "ChatPackets.h"
@@ -16,6 +15,7 @@
 #include "PropertyMessages.h"
 #include "EffectsMessages.h"
 #include "CDClientManager.h"
+#include "CDComponentsRegistryTable.h"
 #include "CDPropertyTemplateTable.h"
 #include "UserManager.h"
 #include "GameMessages.h"
@@ -30,6 +30,7 @@
 #include "RocketLaunchpadControlComponent.h"
 #include "PropertyEntranceComponent.h"
 #include "InventoryComponent.h"
+#include "Inventory.h"
 #include "eMissionTaskType.h"
 #include "eObjectBits.h"
 #include "CharacterComponent.h"
@@ -656,10 +657,7 @@ void PropertyManagementComponent::OnStartBuilding(Entity& builder) {
 	if (!builders.insert(builder.GetObjectID()).second) return;
 
 	// The same item can now be placed or broken into bricks.
-	if (auto* control = builder.GetComponent<PetControlComponent>()) {
-		auto* active = control->GetActivePet();
-		if (active && PetControlComponent::IsBrickCompanion(*active->GetParent())) control->DespawnPet();
-	}
+	if (auto* control = builder.GetComponent<PetControlComponent>()) control->DespawnPet();
 
 	// The owner starting lets their best friends join
 	if (builder.GetObjectID() == owner) UpdateBuildRights();
@@ -750,14 +748,25 @@ int32_t PropertyManagementComponent::DefaultModelType(const LOT lot) {
 void PropertyManagementComponent::InsertModelConfig(LwoNameValue& config, const LOT lot, const LWOOBJID modelId, const std::optional<int32_t> modelType) {
 	// Every placed model: a model object whose UGID is its property model id (GetModelsOnProperty pairs the two)
 	config.Insert<LWOOBJID>(u"userModelID", modelId);
-	const bool pet = lot == BrickByBrick::MODEL_OBJECT_LOT && UgcManifest::IsQuadruped(BrickByBrick::ConfigObjectId(config, u"blueprintid"));
-	config.Insert<int32_t>(u"modelType", pet ? -1 : modelType.value_or(DefaultModelType(lot)));
+	const auto presentation = lot == BrickByBrick::MODEL_OBJECT_LOT
+		? UgcManifest::PresentationFor(BrickByBrick::ConfigObjectId(config, u"blueprintid"))
+		: UgcManifest::Presentation::Ordinary;
+	// Keep the temporary client build still until COP2 identifies the model.
+	if (presentation != UgcManifest::Presentation::Ordinary) config.Insert<bool>(u"preventRenderWrapping", true);
+	// Pickup maps an unset physics type to standard (2), which freezes the client's animation.
+	// Check the LOT before the property whitelist strips its pet component, including on reload.
+	const bool stockPet = lot != BrickByBrick::MODEL_OBJECT_LOT &&
+		CDClientManager::GetTable<CDComponentsRegistryTable>()->GetByIDAndType(lot, eReplicaComponentType::PET, -1) != -1;
+	const bool animated = presentation == UgcManifest::Presentation::Quadruped || (stockPet && modelType == 2);
+	config.Insert<int32_t>(u"modelType", animated ? -1 : modelType.value_or(DefaultModelType(lot)));
 	config.Insert<bool>(u"propertyObjectID", true);
 	config.Insert<int32_t>(u"componentWhitelist", 1);
 	// Live: the behavior count, only on models with behaviors (premade and brick built alike)
 	const auto behaviors = config.find(u"userModelBehaviors");
 	const uint32_t behaviorCount = behaviors != config.end() && behaviors->second ? BehaviorCount(behaviors->second->GetValueAsString()) : 0;
-	if (behaviorCount > 0) config.Insert<uint32_t>(u"modelBehaviors", behaviorCount);
+	// The presence of this field selects model physics instead of the pet's walking controller.
+	// A zero count gives an idle pet keyframed physics without assigning a behavior.
+	if (behaviorCount > 0 || stockPet) config.Insert<uint32_t>(u"modelBehaviors", behaviorCount);
 	else config.Erase(u"modelBehaviors");
 }
 
@@ -854,10 +863,15 @@ LWOOBJID PropertyManagementComponent::PlaceModelFromItem(const Entity& builder, 
 		model = SpawnModel(BrickByBrick::MODEL_OBJECT_LOT, modelId, position, rotation, modelConfig, builder.GetObjectID());
 		if (model) UgcManifest::OnModelPlaced(blueprintId);
 	} else {
-		// A premade model gets a new UGID each time it is placed (live: the placed model's id, then a new item id
-		// when it is picked up)
-		modelId = ObjectIDManager::GetPersistentID();
-		GeneralUtils::SetBit(modelId, eObjectBits::CLIENT);
+		// A pet keeps its persistent ID through property saves. Its name stays with the placer.
+		const auto* pets = builder.GetComponent<PetControlComponent>();
+		if (item.GetSubKey() && pets && pets->IsPet(item.GetSubKey())) {
+			modelId = item.GetSubKey();
+			if (pets->GetDatabasePet(modelId).lot != item.GetLot() || Database::Get()->GetModel(modelId)) return LWOOBJID_EMPTY;
+		} else {
+			modelId = ObjectIDManager::GetPersistentID();
+			GeneralUtils::SetBit(modelId, eObjectBits::CLIENT);
+		}
 		// It needs only its model type (and the UGID every placed model gets)
 		LwoNameValue modelConfig;
 		if (const auto modelType = PlacedModelType(item.GetConfig())) modelConfig.Insert<int32_t>(u"modelType", *modelType);
@@ -1015,20 +1029,29 @@ void PropertyManagementComponent::DeleteModel(Entity& builder, const LWOOBJID id
 		config = BrickByBrick::ModelItemConfig(model->GetVar<LWOOBJID>(u"blueprintid"), modelId, model->GetVar<std::string>(u"userModelBehaviors"), ItemPhysicsType(*model));
 		subKey = modelId;
 	} else {
+		const auto* pets = receiver.GetComponent<PetControlComponent>();
+		if (pets && pets->IsPet(modelId) && pets->GetDatabasePet(modelId).lot == itemLot) subKey = modelId;
 		// Live kept a premade model item's type too (2, or -1 for a premade never given one)
 		config.Insert<int32_t>(u"userModelPhysicsType", ItemPhysicsType(*model));
 	}
+
+	// The temporary Models entry can trigger a DDS request before BBBLoadItemRequest moves it.
+	const auto blueprint = itemLot == BrickByBrick::MODEL_ITEM_LOT ? model->GetVar<LWOOBJID>(u"blueprintid") : LWOOBJID_EMPTY;
+	const bool enteringBrickMode = toBuilder && blueprint && static_cast<BrickByBrick::eDeleteReason>(deleteReason) == BrickByBrick::eDeleteReason::BREAKING_MODEL_APART &&
+		!inventoryComponent->GetInventory(eInventoryType::MODELS)->HasModelBlueprint(blueprint);
 
 	// Only the player picking it up carries it
 	const auto received = inventoryComponent->ReceiveItem(LWOOBJID_EMPTY, itemLot, 1, eLootSourceType::PROPERTY, config, subKey, false,
 		{ .inventory = eInventoryType::MODELS, .showFlyingLoot = false, .equip = toBuilder && removal.equip });
 	INVENTORY_TRACE("pickup player=%llu model=%llu bp=%llu item=%llu reason=%d", receiver.GetObjectID(),
-		modelId, subKey ? model->GetVar<LWOOBJID>(u"blueprintid") : LWOOBJID_EMPTY, received.id, deleteReason);
+		modelId, blueprint, received.id, deleteReason);
 	if (received.id == LWOOBJID_EMPTY) {
 		LOG("Could not give model %llu back to %llu, leaving it on the property", modelId, receiver.GetObjectID());
 		if (!toBuilder) ChatPackets::Client::SystemMessage("This model is " + placerName() + "'s, and they have no room for it. It stays on the property.").Send(builder.GetSystemAddress());
 		return;
 	}
+
+	if (enteringBrickMode) UgcManifest::HoldBrickModeIcon(receiver.GetSystemAddress(), blueprint);
 
 	models.erase(index);
 	placedBy.erase(modelId);
