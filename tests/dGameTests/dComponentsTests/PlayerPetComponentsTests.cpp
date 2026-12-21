@@ -331,7 +331,7 @@ TEST_F(PlayerPetReceivedTests, ABrickPetFollowsAndDismissalKeepsTheBuild) {
 	tamer->AddComponent<SimplePhysicsComponent>(-1)->SetPosition({ 80, 0, 0 });
 	SetOut(TAMER);
 	petComponent->Run(0.1f);
-	EXPECT_FLOAT_EQ(pet->GetPosition().x, 80);
+	EXPECT_FLOAT_EQ(pet->GetPosition().x, 80 + PetComponent::FOLLOW_DISTANCE);
 
 	CDClientDatabase::ExecuteDML("CREATE TABLE Missions (id INTEGER, isMission INTEGER);");
 	tamer->AddComponent<MissionComponent>(-1);

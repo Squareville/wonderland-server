@@ -33,6 +33,8 @@ class PetComponent final : public Component
 {
 public:
 	static constexpr eReplicaComponentType ComponentType = eReplicaComponentType::PET;
+	static constexpr float FOLLOW_DISTANCE = 5.0f;
+	static NiPoint3 BrickCompanionPosition(const Entity& owner);
 
 	// The client's allocator for this type (ObjectLoader2::DoObjectComponentLoad calls it in load order)
 	static void Allocator(Entity& entity, ObjectLoadState& state);

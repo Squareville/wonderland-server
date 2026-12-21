@@ -35,6 +35,13 @@ protected:
 	}
 };
 
+TEST_F(PetTest, BrickCompanionStartsAtFollowDistanceWithoutNavmesh) {
+	const auto position = PetComponent::BrickCompanionPosition(*baseEntity);
+	EXPECT_FLOAT_EQ(Vector3::DistanceSquared(position, baseEntity->GetPosition()),
+		PetComponent::FOLLOW_DISTANCE * PetComponent::FOLLOW_DISTANCE);
+	EXPECT_FLOAT_EQ(position.y, baseEntity->GetPosition().y);
+}
+
 TEST_F(PetTest, PlacementNewAddComponentTest) {
 	// Test adding component
 	ASSERT_NE(petComponent, nullptr);

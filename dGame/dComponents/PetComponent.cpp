@@ -419,7 +419,7 @@ void PetComponent::Run(float deltaTime) {
 	float distanceToOwner = Vector3::DistanceSquared(position, destination);
 
 	if (distanceToOwner > 50 * 50 || m_TimerAway > 5) {
-		m_MovementAI->Warp(destination);
+		m_MovementAI->Warp(m_Parent->GetLOT() == BrickByBrick::MODEL_OBJECT_LOT ? BrickCompanionPosition(*owner) : destination);
 
 		m_Timer = 1;
 		m_TimerAway = 0;
@@ -441,7 +441,7 @@ void PetComponent::Run(float deltaTime) {
 
 	SwitchComponent* closestSwitch = SwitchComponent::GetClosestSwitch(position);
 
-	float haltDistance = 5;
+	float haltDistance = FOLLOW_DISTANCE;
 
 	Entity* abilityObject = nullptr;
 	auto objectAbility = ePetAbilityType::Invalid;
@@ -984,6 +984,22 @@ void PetComponent::Wander() {
 	m_MovementAI->SetDestination(destination);
 
 	m_Timer += (m_MovementAI->GetParent()->GetPosition().x - destination.x) / m_PetInfo.sprintSpeed;
+}
+
+NiPoint3 PetComponent::BrickCompanionPosition(const Entity& owner) {
+	const auto origin = owner.GetPosition();
+	const auto right = QuatUtils::Right(owner.GetRotation()) * FOLLOW_DISTANCE;
+	if (dpWorld::IsLoaded()) {
+		for (const auto& candidate : { origin + right, origin - right, origin - QuatUtils::Forward(owner.GetRotation()) * FOLLOW_DISTANCE }) {
+			const auto point = dpWorld::GetNavMesh()->NearestPoint(candidate, FOLLOW_DISTANCE);
+			// A failed navmesh lookup can return zero. Keep the pet near the
+			// candidate and outside the owner's position even on narrow paths.
+			if (Vector3::DistanceSquared(candidate, point) < FOLLOW_DISTANCE * FOLLOW_DISTANCE &&
+				Vector3::DistanceSquared(origin, point) >= FOLLOW_DISTANCE * FOLLOW_DISTANCE &&
+				std::abs(point.y - origin.y) < 3.0f) return point;
+		}
+	}
+	return origin + right;
 }
 
 void PetComponent::Activate(Item* item, bool registerPet, bool fromTaming) {

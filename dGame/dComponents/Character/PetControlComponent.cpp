@@ -207,8 +207,10 @@ void PetControlComponent::SpawnPet(Item* item) {
 		info.settings.Insert<LWOOBJID>(u"userModelID", item->GetSubKey());
 		info.settings.Insert<int32_t>(u"modelType", 0);
 		info.settings.Insert<int32_t>(u"componentWhitelist", 1);
+		// Match the stock pet physics group only while summoned.
+		info.settings.Insert<int32_t>(u"CollisionGroupID", 3);
 	}
-	info.pos = m_Parent->GetPosition();
+	info.pos = built ? PetComponent::BrickCompanionPosition(*m_Parent) : m_Parent->GetPosition();
 	info.rot = QuatUtils::IDENTITY;
 	info.spawnerID = m_Parent->GetObjectID();
 
