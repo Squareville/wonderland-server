@@ -321,6 +321,18 @@ TEST_F(PlayerPetReceivedTests, AnOwnerLeavingWithThePetOutLeavesNothingBehind) {
 }
 
 // The owner's pet control sends the pet that is out back; with none out nothing happens
+TEST_F(PlayerPetReceivedTests, CachedActorControlSendsOnlyTheLocalRenderPath) {
+	EntityInfo config{};
+	PetControlComponent::ConfigureNativeProbe(config, 123456, true);
+	Entity probe(111, config);
+	probe.AddComponent<PetComponent>(1);
+	EXPECT_EQ(probe.GetVar<LWOOBJID>(u"blueprintid"), 123456);
+	EXPECT_EQ(probe.GetVar<std::u16string>(u"nif_name"), u"animations/newcontent/pets/quadrupeds/pq_ugc_123456.kfm");
+	EXPECT_TRUE(probe.IsVarSentToClient(u"nif_name"));
+	EXPECT_FALSE(probe.IsVarSentToClient(u"blueprintid"));
+	EXPECT_FALSE(probe.IsVarSentToClient(u"renderUserGen"));
+}
+
 TEST_F(PlayerPetReceivedTests, NativeProbeOnlyOverridesTheRequestedInstance) {
 	EntityInfo config{};
 	config.lot = 12806;
