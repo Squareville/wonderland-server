@@ -6,6 +6,7 @@
 #include "CDTamingBuildPuzzleTable.h"
 #include "EntityManager.h"
 #include "Entity.h"
+#include "EntityInfo.h"
 #include "PetComponent.h"
 #include "BrickByBrick.h"
 #include "SimplePhysicsComponent.h"
@@ -320,6 +321,23 @@ TEST_F(PlayerPetReceivedTests, AnOwnerLeavingWithThePetOutLeavesNothingBehind) {
 }
 
 // The owner's pet control sends the pet that is out back; with none out nothing happens
+TEST_F(PlayerPetReceivedTests, NativeProbeOnlyOverridesTheRequestedInstance) {
+	EntityInfo config{};
+	config.lot = 12806;
+	Entity stock(111, config);
+	PetControlComponent::ConfigureNativeProbe(config, 123456);
+	Entity probe(112, config);
+	probe.AddComponent<PetComponent>(1);
+	EXPECT_FALSE(PetControlComponent::IsBrickCompanion(stock));
+	EXPECT_FALSE(stock.IsVarSentToClient(u"blueprintid"));
+	EXPECT_TRUE(PetControlComponent::IsBrickCompanion(probe));
+	EXPECT_EQ(probe.GetVar<LWOOBJID>(u"blueprintid"), 123456);
+	for (const auto key : { u"blueprintid", u"renderUserGen", u"hkx_name", u"preventRenderWrapping" })
+		EXPECT_TRUE(probe.IsVarSentToClient(key));
+	for (const auto key : { u"modelType", u"componentWhitelist", u"modelBehaviors", u"physicsUserGen", u"brickCompanionProbe" })
+		EXPECT_FALSE(probe.IsVarSentToClient(key));
+}
+
 TEST_F(PlayerPetReceivedTests, ABrickPetFollowsAndDismissalKeepsTheBuild) {
 	Game::entityManager->_removeEntity(PET);
 	info.lot = BrickByBrick::MODEL_OBJECT_LOT;

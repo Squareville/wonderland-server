@@ -60,7 +60,7 @@ bool PetControlComponent::MsgDespawnPet(GameMessages::NetGameMsgEvent<GameMessag
 		return true;
 	}
 
-	if (event.msg.bDeletePet && pet->GetParent()->GetLOT() != BrickByBrick::MODEL_OBJECT_LOT) {
+	if (event.msg.bDeletePet && !IsBrickCompanion(*pet->GetParent())) {
 		pet->Release();
 	} else {
 		pet->Deactivate();
@@ -179,6 +179,23 @@ void PetControlComponent::DespawnPet() {
 	if (current) current->Deactivate();
 }
 
+bool PetControlComponent::IsBrickCompanion(const Entity& pet) {
+	return pet.GetLOT() == BrickByBrick::MODEL_OBJECT_LOT || (pet.GetLOT() == 12806 && pet.GetVar<bool>(u"brickCompanionProbe"));
+}
+
+void PetControlComponent::ConfigureNativeProbe(EntityInfo& info, const LWOOBJID blueprint) {
+	// TEST Untamable Pet for Property has native quadruped physics and PET.
+	// Only override this instance. Never change the stock template or item.
+	info.lot = 12806;
+	info.settings.Insert<bool>(u"brickCompanionProbe", true);
+	info.settings.Insert<LWOOBJID>(u"blueprintid", blueprint);
+	info.settings.Insert<bool>(u"renderUserGen", true);
+	info.settings.Insert<bool>(u"preventRenderWrapping", true);
+	info.settings.Insert<std::u16string>(u"hkx_name", u"pets\\pq_elephant.hkx");
+	const std::vector<std::u16string> keys{ u"blueprintid", u"renderUserGen", u"preventRenderWrapping", u"hkx_name" };
+	info.settings.Insert<std::vector<std::u16string>>(u"syncLDF", keys);
+}
+
 void PetControlComponent::SpawnPet(Item* item) {
 	auto* const current = GetActivePet();
 	if (current) {
@@ -199,19 +216,23 @@ void PetControlComponent::SpawnPet(Item* item) {
 
 	EntityInfo info{};
 	const bool built = item->GetLot() == BrickByBrick::MODEL_ITEM_LOT;
+	const bool nativeProbe = built && Game::config->GetValue("ugc_native_pet_probe") == "1";
 	info.lot = built ? BrickByBrick::MODEL_OBJECT_LOT : item->GetLot();
 	if (built) {
 		const auto blueprint = BrickByBrick::ConfigObjectId(item->GetConfig(), u"blueprintid");
 		if (!UgcManifest::IsQuadruped(blueprint)) return;
-		info.settings.Insert<LWOOBJID>(u"blueprintid", blueprint);
-		info.settings.Insert<LWOOBJID>(u"userModelID", item->GetSubKey());
-		info.settings.Insert<int32_t>(u"modelType", 0);
-		info.settings.Insert<int32_t>(u"componentWhitelist", 1);
-		// Match the stock pet physics group only while summoned.
-		info.settings.Insert<int32_t>(u"CollisionGroupID", 3);
-		// Probe the ground model's controllable physics. Presence selects
-		// the allocator, while the count stays zero (no player scripts).
-		info.settings.Insert<uint32_t>(u"modelBehaviors", 0);
+		if (nativeProbe) ConfigureNativeProbe(info, blueprint);
+		else {
+			info.settings.Insert<LWOOBJID>(u"blueprintid", blueprint);
+			info.settings.Insert<LWOOBJID>(u"userModelID", item->GetSubKey());
+			info.settings.Insert<int32_t>(u"modelType", 0);
+			info.settings.Insert<int32_t>(u"componentWhitelist", 1);
+			// Match the stock pet physics group only while summoned.
+			info.settings.Insert<int32_t>(u"CollisionGroupID", 3);
+			// Probe the ground model's controllable physics. Presence selects
+			// the allocator, while the count stays zero (no player scripts).
+			info.settings.Insert<uint32_t>(u"modelBehaviors", 0);
+		}
 	}
 	info.pos = built ? PetComponent::BrickCompanionPosition(*m_Parent) : m_Parent->GetPosition();
 	info.rot = QuatUtils::IDENTITY;
@@ -220,10 +241,12 @@ void PetControlComponent::SpawnPet(Item* item) {
 	auto* const pet = Game::entityManager->CreateEntity(info);
 
 	if (!pet) return;
-	if (built) {
+	if (built && !nativeProbe) {
 		// The client constructs LOT 14. Only the server needs the pet AI.
 		pet->AddComponent<MovementAIComponent>(-1, MovementAIInfo{ .movementType = "", .wanderRadius = 16, .wanderSpeed = 2.5f, .wanderChance = 0, .wanderDelayMin = 2, .wanderDelayMax = 5 });
 		pet->AddComponent<PetComponent>(45)->LoadDataFromTemplate();
+	}
+	if (built) {
 		// Outside a property there is no loading manifest to announce this mesh.
 		const auto id = pet->GetVar<LWOOBJID>(u"blueprintid");
 		UgcManifest::OnRequest(m_Parent->GetSystemAddress(), id, eUgcResourceType::NIF);
@@ -234,7 +257,13 @@ void PetControlComponent::SpawnPet(Item* item) {
 
 	Game::entityManager->ConstructEntity(pet);
 	// A model has no client pet component to start its wrapper animation.
-	if (built) {
+	if (nativeProbe) {
+		LOG("[brick-pet] native lot=%i bp=%llu renderUserGen=%d synced=%d pet=%d physics=%d group=%d movement=%d spawn=%.2f",
+			pet->GetLOT(), pet->GetVar<LWOOBJID>(u"blueprintid"), pet->GetVar<bool>(u"renderUserGen"),
+			pet->IsVarSentToClient(u"blueprintid") && pet->IsVarSentToClient(u"renderUserGen"), petComponent != nullptr,
+			pet->HasComponent(eReplicaComponentType::CONTROLLABLE_PHYSICS), pet->GetCollisionGroup(),
+			pet->HasComponent(eReplicaComponentType::MOVEMENT_AI), RenderComponent::GetAnimationTime(pet, "spawn"));
+	} else if (built) {
 		const auto pos = pet->GetPosition();
 		const auto owner = m_Parent->GetPosition();
 		const float duration = RenderComponent::PlayAnimation(pet, u"spawn");

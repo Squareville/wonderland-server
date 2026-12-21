@@ -658,7 +658,7 @@ void PropertyManagementComponent::OnStartBuilding(Entity& builder) {
 	// The same item can now be placed or broken into bricks.
 	if (auto* control = builder.GetComponent<PetControlComponent>()) {
 		auto* active = control->GetActivePet();
-		if (active && active->GetParent()->GetLOT() == BrickByBrick::MODEL_OBJECT_LOT) control->DespawnPet();
+		if (active && PetControlComponent::IsBrickCompanion(*active->GetParent())) control->DespawnPet();
 	}
 
 	// The owner starting lets their best friends join

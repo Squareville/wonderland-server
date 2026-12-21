@@ -10,6 +10,7 @@
 class InventoryComponent;
 class PetComponent;
 class Item;
+struct EntityInfo;
 
 namespace GameMessages {
 	struct DespawnPet;
@@ -33,6 +34,9 @@ namespace tinyxml2 {
 class PetControlComponent final : public Component {
 public:
 	static constexpr eReplicaComponentType ComponentType = eReplicaComponentType::PET_CONTROL;
+
+	static void ConfigureNativeProbe(EntityInfo& info, LWOOBJID blueprint);
+	static bool IsBrickCompanion(const Entity& pet);
 
 	PetControlComponent(Entity* parent, const int32_t componentID);
 
