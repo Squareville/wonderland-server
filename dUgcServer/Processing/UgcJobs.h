@@ -13,6 +13,7 @@ namespace UgcJobs {
 		uint64_t maxRays{};
 		bool superEmissive{};
 		bool quadrupeds{};
+		bool bendPetKnees{};
 		std::string backend{"cpu"};
 		UgcRender::IconOptions icon;
 		UgcIconParams::Values defaults;

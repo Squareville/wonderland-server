@@ -91,6 +91,7 @@ namespace {
 		s.maxBricks = Setting<unsigned>("max_model_bricks", 0);
 		s.maxRays = Setting<uint64_t>("cop2_max_rays", 0);
 		s.quadrupeds = Game::config->GetValue("ugc_quadrupeds") == "1" && Game::config->GetValue("ugc_manifest_models") == "1" && Game::config->GetValue("ugc_manifest") == "1";
+		s.bendPetKnees = Game::config->GetValue("cop2_bend_pet_knees") == "1";
 		s.superEmissive = Game::config->GetValue("cop2_super_emissive") == "1";
 		s.budget.timeoutSeconds = std::max(1u, Setting<unsigned>("cop2_timeout_seconds", 300));
 		const auto workers = std::clamp(Setting<unsigned>("worker_threads", 1), 1u, cores);
