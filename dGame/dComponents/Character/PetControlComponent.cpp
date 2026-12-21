@@ -5,6 +5,7 @@
 #include "PetComponent.h"
 #include "BrickByBrick.h"
 #include "MovementAIComponent.h"
+#include "RenderComponent.h"
 #include "UgcManifest.h"
 #include "PetMessages.h"
 #include "CombatMessages.h"
@@ -227,6 +228,8 @@ void PetControlComponent::SpawnPet(Item* item) {
 	if (petComponent) petComponent->Activate(item);
 
 	Game::entityManager->ConstructEntity(pet);
+	// A model has no client pet component to start its wrapper animation.
+	if (built) RenderComponent::PlayAnimation(pet, u"spawn");
 }
 
 bool PetControlComponent::MsgGetPetID(GameMessages::GetPetID& msg) {

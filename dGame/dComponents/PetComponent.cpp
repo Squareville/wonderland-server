@@ -372,6 +372,14 @@ void PetComponent::Run(float deltaTime) {
 		return;
 	}
 
+	if (m_Parent->GetLOT() == BrickByBrick::MODEL_OBJECT_LOT && !(m_Status & PET_STATE_SPAWNING)) {
+		const bool walking = !m_MovementAI->AtFinalWaypoint();
+		if (walking != m_ModelWalking) {
+			m_ModelWalking = walking;
+			RenderComponent::PlayAnimation(m_Parent, walking ? u"walk" : u"idle");
+		}
+	}
+
 	// On a pet bouncer's switch until it lands (the switch tells it); it lets go if the switch is gone
 	if (m_Status & PET_STATE_JUMPING_ON_SWITCH) {
 		if (Game::entityManager->GetEntity(m_AbilityObject)) return;
@@ -1157,7 +1165,10 @@ void PetComponent::Deactivate() {
 	if (movementAI) movementAI->Stop();
 
 	// Live removed the pet only once its despawn effect had played; removing it at once cut the effect short
-	m_Parent->AddCallbackTimer(RenderComponent::GetAnimationTime(m_Parent, "despawn"), [this]() {
+	const float duration = m_Parent->GetLOT() == BrickByBrick::MODEL_OBJECT_LOT
+		? RenderComponent::PlayAnimation(m_Parent, u"despawn")
+		: RenderComponent::GetAnimationTime(m_Parent, "despawn");
+	m_Parent->AddCallbackTimer(duration, [this]() {
 		m_Parent->Kill();
 		});
 

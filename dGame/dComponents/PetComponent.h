@@ -467,6 +467,7 @@ private:
 	 * Set once the pet has been sent back to the backpack; it is removed after its despawn effect has played
 	 */
 	bool m_Despawning{ false };
+	bool m_ModelWalking{ false };
 
 	/**
 	 * The object the pet goes to use its ability on (a pet switch or a dig), if any. Live did not serialize it as the interaction.
