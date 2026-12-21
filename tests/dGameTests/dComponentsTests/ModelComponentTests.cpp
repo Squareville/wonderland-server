@@ -142,6 +142,18 @@ TEST_F(ModelComponentTests, PhysicsFollowsModelBehaviors) {
 		{ 14, "5,0,0,0,0", std::nullopt, false, 4247, SimplePhysicsComponent::MOTION_TYPE_DYNAMIC },
 		{ 14, "5,0,0,0,0", 0, true, 4246, 0 },
 	};
+	{
+		EntityInfo companion = info;
+		companion.lot = 14;
+		companion.settings.Insert<int32_t>(u"modelType", 0);
+		companion.settings.Insert<uint32_t>(u"modelBehaviors", 0);
+		companion.settings.Insert<int32_t>(u"CollisionGroupID", 3);
+		Entity pet(288300744895990099, companion);
+		pet.Initialize();
+		ASSERT_TRUE(pet.GetComponent<ControllablePhysicsComponent>());
+		EXPECT_EQ(pet.GetCollisionGroup(), 3);
+		EXPECT_FALSE(pet.GetComponent<SimplePhysicsComponent>());
+	}
 	LWOOBJID id = 288300744895990100;
 	for (const auto& test : cases) {
 		EntityInfo modelInfo = info;

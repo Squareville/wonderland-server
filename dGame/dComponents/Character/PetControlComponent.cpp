@@ -209,6 +209,9 @@ void PetControlComponent::SpawnPet(Item* item) {
 		info.settings.Insert<int32_t>(u"componentWhitelist", 1);
 		// Match the stock pet physics group only while summoned.
 		info.settings.Insert<int32_t>(u"CollisionGroupID", 3);
+		// Probe the ground model's controllable physics. Presence selects
+		// the allocator, while the count stays zero (no player scripts).
+		info.settings.Insert<uint32_t>(u"modelBehaviors", 0);
 	}
 	info.pos = built ? PetComponent::BrickCompanionPosition(*m_Parent) : m_Parent->GetPosition();
 	info.rot = QuatUtils::IDENTITY;
@@ -231,7 +234,14 @@ void PetControlComponent::SpawnPet(Item* item) {
 
 	Game::entityManager->ConstructEntity(pet);
 	// A model has no client pet component to start its wrapper animation.
-	if (built) RenderComponent::PlayAnimation(pet, u"spawn");
+	if (built) {
+		const auto pos = pet->GetPosition();
+		const auto owner = m_Parent->GetPosition();
+		const float duration = RenderComponent::PlayAnimation(pet, u"spawn");
+		LOG("[brick-pet] controllable=%d group=%d owner=(%.2f,%.2f,%.2f) pet=(%.2f,%.2f,%.2f) spawn=%.2f",
+			pet->HasComponent(eReplicaComponentType::CONTROLLABLE_PHYSICS), pet->GetCollisionGroup(),
+			owner.x, owner.y, owner.z, pos.x, pos.y, pos.z, duration);
+	}
 }
 
 bool PetControlComponent::MsgGetPetID(GameMessages::GetPetID& msg) {

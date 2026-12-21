@@ -344,7 +344,11 @@ TEST_F(PlayerPetReceivedTests, ABrickPetFollowsAndDismissalKeepsTheBuild) {
 	EXPECT_LE(pet->GetPosition().x, 100);
 	GameMessages::DespawnPet dismiss;
 	dismiss.bDeletePet = true;
-	EXPECT_TRUE(Deliver(dismiss, *tamer, tamer.get()));
+	auto sent = Capture([&] { EXPECT_TRUE(Deliver(dismiss, *tamer, tamer.get())); });
+	const auto effects = SentGameMessages<GameMessages::PlayFXEffect>(sent);
+	ASSERT_EQ(effects.size(), 1u);
+	EXPECT_EQ(effects[0].effectID, 365);
+	EXPECT_EQ(effects[0].effectType, u"despawn");
 	EXPECT_TRUE(IsDespawning());
 	EXPECT_FALSE(IsOut(TAMER));
 }

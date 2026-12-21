@@ -1002,6 +1002,13 @@ NiPoint3 PetComponent::BrickCompanionPosition(const Entity& owner) {
 	return origin + right;
 }
 
+// LOT 14 has no render effects. Select the stock quadruped teleport
+// effect explicitly for brick companions on both arrival and departure.
+static void PlayPetTeleportEffect(Entity* pet) {
+	const int32_t effect = pet->GetLOT() == BrickByBrick::MODEL_OBJECT_LOT ? 365 : -1;
+	GameMessages::PlayFXEffect(pet->GetObjectID(), effect, u"despawn", "").Send(UNASSIGNED_SYSTEM_ADDRESS);
+}
+
 void PetComponent::Activate(Item* item, bool registerPet, bool fromTaming) {
 	m_ItemId = item->GetId();
 	m_DatabaseId = item->GetSubKey();
@@ -1024,7 +1031,7 @@ void PetComponent::Activate(Item* item, bool registerPet, bool fromTaming) {
 		// spawn animation, played the pet's "despawn" effect (the circles and stars) and then cleared the state.
 		SetStatus(1 | PET_STATE_SPAWNING);
 		m_Parent->AddCallbackTimer(RenderComponent::GetAnimationTime(m_Parent, "spawn"), [this]() {
-			GameMessages::PlayFXEffect(m_Parent->GetObjectID(), -1, u"despawn", "").Send(UNASSIGNED_SYSTEM_ADDRESS);
+			if (!m_Despawning) PlayPetTeleportEffect(m_Parent);
 			SetStatus(m_Status & ~PET_STATE_SPAWNING);
 			Game::entityManager->SerializeEntity(m_Parent);
 			});
@@ -1170,7 +1177,7 @@ void PetComponent::Deactivate() {
 	if (m_Despawning) return;
 	m_Despawning = true;
 
-	GameMessages::PlayFXEffect(m_Parent->GetObjectID(), -1, u"despawn", "").Send(UNASSIGNED_SYSTEM_ADDRESS);
+	PlayPetTeleportEffect(m_Parent);
 	if (m_Status & PET_STATE_AT_ABILITY_OBJECT) SetPetOnSwitchEffect(Game::entityManager->GetEntity(m_AbilityObject), false);
 
 	if (auto* const owner = GetOwner()) {
